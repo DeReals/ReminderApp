@@ -15,6 +15,7 @@ import {
   Flame,
   LayoutList,
   LogOut,
+  Pencil,
   Plus,
   Pause,
   Play,
@@ -146,11 +147,30 @@ type View = 'list' | 'calendar'
 type Filter = 'all' | 'today' | 'week' | 'month' | 'completed'
 type DashboardMode = 'today' | 'tasks' | 'study' | 'discipline'
 type DayTaskItem = { task: Task; subtask: TaskSubtask | null }
+type DisciplineSchedule = {
+  id: string
+  habit_id: string
+  user_id: string
+  effective_from: string
+  days_of_week: number[]
+  frequency_type: 'weekdays' | 'weekly'
+  weekly_target: number | null
+}
+type DisciplineVacation = {
+  id: string
+  habit_id: string
+  user_id: string
+  start_date: string
+  end_date: string
+  reason: string | null
+}
 
 function Dashboard({ client, session }: { client: SupabaseClient; session: Session }) {
   const [tasks, setTasks] = useState<Task[]>([])
   const [disciplineHabits, setDisciplineHabits] = useState<DisciplineHabit[]>([])
   const [disciplineLogs, setDisciplineLogs] = useState<DisciplineLog[]>([])
+  const [disciplineSchedules, setDisciplineSchedules] = useState<DisciplineSchedule[]>([])
+  const [disciplineVacations, setDisciplineVacations] = useState<DisciplineVacation[]>([])
   const [loading, setLoading] = useState(true)
   const [disciplineLoading, setDisciplineLoading] = useState(true)
   const [error, setError] = useState('')
@@ -172,6 +192,8 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
   const [focusPhase, setFocusPhase] = useState<'focus' | 'break'>('focus')
   const [breakAvailable, setBreakAvailable] = useState(false)
   const [disciplineDialogOpen, setDisciplineDialogOpen] = useState(false)
+  const [disciplineEditing, setDisciplineEditing] = useState<DisciplineHabit | null>(null)
+  const [disciplineToast, setDisciplineToast] = useState<{ message: string; undo?: () => void } | null>(null)
   const [disciplineBusyId, setDisciplineBusyId] = useState('')
   const [notificationsEnabled, setNotificationsEnabled] = useState(() => typeof Notification !== 'undefined' && Notification.permission === 'granted')
   const notifiedReminderKeys = useRef(new Set<string>())
@@ -212,18 +234,28 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
     setDisciplineLoading(true)
     const earliest = new Date()
     earliest.setDate(earliest.getDate() - 365)
-    const [habitsResult, logsResult] = await Promise.all([
+    const [habitsResult, logsResult, schedulesResult, vacationsResult] = await Promise.all([
       client.from('discipline_habits')
-        .select('id,user_id,title,minimum_action,days_of_week,cue_time,active,created_at')
+        .select('id,user_id,title,minimum_action,target_action,days_of_week,cue_time,active,created_at,archived_at,anchor_cue,identity_line,time_of_day,estimated_minutes,linked_course,color,icon,sort_order,frequency_type,weekly_target,day_ends_at')
         .order('created_at', { ascending: true }),
       client.from('discipline_logs')
-        .select('id,user_id,habit_id,completed_on')
+        .select('id,user_id,habit_id,completed_on,local_date,tier,note,missed_reason,completed_at')
         .gte('completed_on', localDateKey(earliest)),
+      client.from('discipline_schedule_history')
+        .select('id,habit_id,user_id,effective_from,days_of_week,frequency_type,weekly_target')
+        .order('effective_from', { ascending: true }),
+      client.from('discipline_vacations')
+        .select('id,habit_id,user_id,start_date,end_date,reason')
+        .order('start_date', { ascending: false }),
     ])
     if (habitsResult.error) setError(`Could not load discipline commitments: ${habitsResult.error.message}`)
     else setDisciplineHabits(habitsResult.data as DisciplineHabit[])
     if (logsResult.error) setError(`Could not load discipline check-ins: ${logsResult.error.message}`)
     else setDisciplineLogs(logsResult.data as DisciplineLog[])
+    if (schedulesResult.error) setError(`Could not load discipline schedules: ${schedulesResult.error.message}`)
+    else setDisciplineSchedules(schedulesResult.data as DisciplineSchedule[])
+    if (vacationsResult.error) setError(`Could not load discipline vacations: ${vacationsResult.error.message}`)
+    else setDisciplineVacations(vacationsResult.data as DisciplineVacation[])
     setDisciplineLoading(false)
   }
 
@@ -298,29 +330,122 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
   }, [notificationsEnabled, disciplineHabits, disciplineLogs, session.user.id])
 
   async function saveDisciplineHabit(draft: DisciplineHabitDraft) {
+    if (disciplineEditing) {
+      const previous = disciplineEditing
+      const values = {
+        title: draft.title.trim(),
+        minimum_action: draft.minimum_action.trim(),
+        target_action: draft.target_action.trim() || null,
+        days_of_week: draft.days_of_week,
+        cue_time: draft.cue_time || null,
+        anchor_cue: draft.anchor_cue.trim() || null,
+        identity_line: draft.identity_line.trim() || null,
+        time_of_day: draft.time_of_day || null,
+        estimated_minutes: draft.estimated_minutes,
+        linked_course: draft.linked_course.trim() || null,
+        frequency_type: draft.frequency_type,
+        weekly_target: draft.frequency_type === 'weekly' ? draft.weekly_target : null,
+      }
+      const { error: updateError } = await client.from('discipline_habits').update(values).eq('id', disciplineEditing.id)
+      if (updateError) {
+        setError(`Could not edit discipline commitment: ${updateError.message}`)
+        return false
+      }
+      const scheduleChanged =
+        JSON.stringify(previous.days_of_week) !== JSON.stringify(draft.days_of_week) ||
+        previous.frequency_type !== draft.frequency_type ||
+        previous.weekly_target !== draft.weekly_target
+      if (scheduleChanged) {
+        await client.from('discipline_schedule_history').upsert({
+          habit_id: disciplineEditing.id,
+          user_id: session.user.id,
+          effective_from: todayKey,
+          days_of_week: draft.days_of_week,
+          frequency_type: draft.frequency_type,
+          weekly_target: draft.frequency_type === 'weekly' ? draft.weekly_target : null,
+        }, { onConflict: 'habit_id,effective_from' })
+        setDisciplineSchedules((current) => [...current.filter((schedule) =>
+          schedule.habit_id !== disciplineEditing.id || schedule.effective_from !== todayKey), {
+          id: `local-${disciplineEditing.id}-${todayKey}`,
+          habit_id: disciplineEditing.id,
+          user_id: session.user.id,
+          effective_from: todayKey,
+          days_of_week: draft.days_of_week,
+          frequency_type: draft.frequency_type,
+          weekly_target: draft.frequency_type === 'weekly' ? draft.weekly_target : null,
+        }])
+      }
+      setDisciplineHabits((current) => current.map((item) =>
+        item.id === disciplineEditing.id ? { ...item, ...values } : item))
+      setDisciplineEditing(null)
+      setDisciplineToast({
+        message: 'Commitment edited',
+        undo: () => void (async () => {
+          await client.from('discipline_habits').update({
+            title: previous.title,
+            minimum_action: previous.minimum_action,
+            target_action: previous.target_action,
+            days_of_week: previous.days_of_week,
+            cue_time: previous.cue_time,
+            anchor_cue: previous.anchor_cue,
+            identity_line: previous.identity_line,
+            time_of_day: previous.time_of_day,
+            estimated_minutes: previous.estimated_minutes,
+            linked_course: previous.linked_course,
+            frequency_type: previous.frequency_type,
+            weekly_target: previous.weekly_target,
+          }).eq('id', previous.id)
+          setDisciplineHabits((current) => current.map((item) => item.id === previous.id ? previous : item))
+        })(),
+      })
+      return true
+    }
     const { data: savedHabit, error: saveError } = await client.from('discipline_habits').insert({
       user_id: session.user.id,
       title: draft.title.trim(),
       minimum_action: draft.minimum_action.trim(),
+      target_action: draft.target_action.trim() || null,
       days_of_week: draft.days_of_week,
       cue_time: draft.cue_time || null,
-    }).select('id,user_id,title,minimum_action,days_of_week,cue_time,active,created_at').single()
+      anchor_cue: draft.anchor_cue.trim() || null,
+      identity_line: draft.identity_line.trim() || null,
+      time_of_day: draft.time_of_day || null,
+      estimated_minutes: draft.estimated_minutes,
+      linked_course: draft.linked_course.trim() || null,
+      frequency_type: draft.frequency_type,
+      weekly_target: draft.frequency_type === 'weekly' ? draft.weekly_target : null,
+    }).select('id,user_id,title,minimum_action,target_action,days_of_week,cue_time,active,created_at,archived_at,anchor_cue,identity_line,time_of_day,estimated_minutes,linked_course,color,icon,sort_order,frequency_type,weekly_target,day_ends_at').single()
     if (saveError) {
       setError(`Could not save discipline commitment: ${saveError.message}`)
       return false
     }
     setError('')
     setDisciplineHabits((current) => [...current, savedHabit as DisciplineHabit])
+    await client.from('discipline_schedule_history').insert({
+      habit_id: (savedHabit as DisciplineHabit).id,
+      user_id: session.user.id,
+      effective_from: todayKey,
+      days_of_week: draft.days_of_week,
+      frequency_type: draft.frequency_type,
+      weekly_target: draft.frequency_type === 'weekly' ? draft.weekly_target : null,
+    })
     setDisciplineDialogOpen(false)
     return true
   }
 
-  async function toggleDisciplineLog(habit: DisciplineHabit) {
-    const todayLog = disciplineLogs.find((log) => log.habit_id === habit.id && log.completed_on === todayKey)
+  async function toggleDisciplineLog(habit: DisciplineHabit, dateKey = todayKey) {
+    const todayLog = disciplineLogs.find((log) =>
+      log.habit_id === habit.id && (log.local_date ?? log.completed_on) === dateKey)
     setDisciplineBusyId(habit.id)
     const result = todayLog
       ? await client.from('discipline_logs').delete().eq('id', todayLog.id)
-      : await client.from('discipline_logs').insert({ user_id: session.user.id, habit_id: habit.id, completed_on: todayKey }).select().single()
+      : await client.from('discipline_logs').insert({
+        user_id: session.user.id,
+        habit_id: habit.id,
+        completed_on: dateKey,
+        local_date: dateKey,
+        tier: 'minimum',
+      }).select().single()
     setDisciplineBusyId('')
     if (result.error) {
       setError(`Could not update your daily check-in: ${result.error.message}`)
@@ -332,6 +457,54 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
       : [...current, result.data as DisciplineLog])
   }
 
+  async function backfillDisciplineLog(habit: DisciplineHabit) {
+    const date = window.prompt('Backfill date (YYYY-MM-DD, up to 3 days ago)', (() => {
+      const value = new Date()
+      value.setDate(value.getDate() - 1)
+      return localDateKey(value)
+    })())
+    if (!date) return
+    const parsed = new Date(`${date}T12:00:00`)
+    const today = new Date(`${todayKey}T12:00:00`)
+    const age = Math.floor((today.getTime() - parsed.getTime()) / 86_400_000)
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || age < 1 || age > 3) {
+      setError('Backfill is allowed only for yesterday through three days ago.')
+      return
+    }
+    setDisciplineBusyId(habit.id)
+    const { data, error } = await client.from('discipline_logs')
+      .upsert({ user_id: session.user.id, habit_id: habit.id, completed_on: date, local_date: date, tier: 'minimum' }, { onConflict: 'habit_id,local_date' })
+      .select()
+      .single()
+    setDisciplineBusyId('')
+    if (error) setError(`Could not backfill check-in: ${error.message}`)
+    else {
+      setError('')
+      setDisciplineLogs((current) => [...current.filter((log) => !(log.habit_id === habit.id && log.local_date === date)), data as DisciplineLog])
+      setDisciplineToast({ message: `Backfilled ${date}` })
+    }
+  }
+
+  async function addDisciplineVacation(habit: DisciplineHabit) {
+    const start = window.prompt('Vacation start (YYYY-MM-DD)', todayKey)
+    if (!start) return
+    const end = window.prompt('Vacation end (YYYY-MM-DD)', start) ?? start
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) || end < start) {
+      setError('Enter valid vacation dates with an end on or after the start.')
+      return
+    }
+    const { data, error } = await client.from('discipline_vacations')
+      .insert({ user_id: session.user.id, habit_id: habit.id, start_date: start, end_date: end })
+      .select()
+      .single()
+    if (error) setError(`Could not set vacation mode: ${error.message}`)
+    else {
+      setError('')
+      setDisciplineVacations((current) => [...current, data as DisciplineVacation])
+      setDisciplineToast({ message: `Vacation mode set for ${start}–${end}` })
+    }
+  }
+
   async function toggleDisciplineHabit(habit: DisciplineHabit) {
     const { error: updateError } = await client.from('discipline_habits').update({ active: !habit.active }).eq('id', habit.id)
     if (updateError) setError(`Could not update commitment: ${updateError.message}`)
@@ -339,6 +512,21 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
       setError('')
       setDisciplineHabits((current) => current.map((item) => item.id === habit.id ? { ...item, active: !item.active } : item))
     }
+  }
+
+  async function archiveDisciplineHabit(habit: DisciplineHabit) {
+    if (!window.confirm(`Archive "${habit.title}"? Its history will be preserved.`)) return
+    setDisciplineBusyId(habit.id)
+    const { error: archiveError } = await client.from('discipline_habits')
+      .update({ active: false, archived_at: new Date().toISOString() })
+      .eq('id', habit.id)
+    setDisciplineBusyId('')
+    if (archiveError) {
+      setError(`Could not archive commitment: ${archiveError.message}`)
+      return
+    }
+    setDisciplineHabits((current) => current.map((item) =>
+      item.id === habit.id ? { ...item, active: false, archived_at: new Date().toISOString() } : item))
   }
 
   async function deleteDisciplineHabit(habit: DisciplineHabit) {
@@ -708,6 +896,7 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
 
         <section className="page-content">
           {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error"><X size={16} /></button></div>}
+          {disciplineToast && <div className="discipline-toast" role="status">{disciplineToast.message}{disciplineToast.undo && <button onClick={() => { disciplineToast.undo?.(); setDisciplineToast(null) }}>Undo</button>}<button aria-label="Dismiss" onClick={() => setDisciplineToast(null)}><X size={14} /></button></div>}
           {mode === 'today' ?           <MyDayDashboard
             client={client}
             userId={session.user.id}
@@ -730,10 +919,21 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
             onOpenStudy={() => setMode('study')}
             onToggleDiscipline={(habit) => void toggleDisciplineLog(habit)}
             onAddDiscipline={() => { setMode('discipline'); setDisciplineDialogOpen(true) }}
+            onEditDiscipline={(habit) => { setDisciplineEditing(habit); setDisciplineDialogOpen(true) }}
             onOpenDiscipline={() => setMode('discipline')}
-          /> : mode === 'study' ? <StudyPlanner client={client} userId={session.user.id} /> : mode === 'discipline' ? <DisciplineDashboard
+          /> : mode === 'study' ? <StudyPlanner
+            client={client}
+            userId={session.user.id}
+            disciplineHabits={disciplineHabits}
+            disciplineLogs={disciplineLogs}
+            disciplineSchedules={disciplineSchedules}
+            disciplineVacations={disciplineVacations}
+            onToggleDiscipline={(habit, dateKey) => void toggleDisciplineLog(habit, dateKey)}
+          /> : mode === 'discipline' ? <DisciplineDashboard
             habits={disciplineHabits}
             logs={disciplineLogs}
+            schedules={disciplineSchedules}
+            vacations={disciplineVacations}
             loading={disciplineLoading}
             todayKey={todayKey}
             notificationsSupported={'Notification' in window}
@@ -741,8 +941,12 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
             notificationsEnabled={notificationsEnabled}
             onEnableNotifications={() => void enableStudyNotifications()}
             onAdd={() => setDisciplineDialogOpen(true)}
+            onEdit={(habit) => { setDisciplineEditing(habit); setDisciplineDialogOpen(true) }}
             onToggleLog={(habit) => void toggleDisciplineLog(habit)}
             onToggleHabit={(habit) => void toggleDisciplineHabit(habit)}
+            onBackfillHabit={(habit) => void backfillDisciplineLog(habit)}
+            onVacationHabit={(habit) => void addDisciplineVacation(habit)}
+            onArchiveHabit={(habit) => void archiveDisciplineHabit(habit)}
             onDeleteHabit={(habit) => void deleteDisciplineHabit(habit)}
             busyId={disciplineBusyId}
           /> : <>
@@ -789,7 +993,17 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
           {completionMessage && <div className="completion-toast" role="status"><span className="toast-check"><Check size={15} /></span>{completionMessage}<button onClick={() => setCompletionMessage('')} aria-label="Dismiss message"><X size={15} /></button></div>}
 
           {view === 'calendar'
-            ? <StudyPlanner key="calendar" client={client} userId={session.user.id} initialScreen="calendar" />
+            ? <StudyPlanner
+              key="calendar"
+              client={client}
+              userId={session.user.id}
+              initialScreen="calendar"
+              disciplineHabits={disciplineHabits}
+              disciplineLogs={disciplineLogs}
+              disciplineSchedules={disciplineSchedules}
+              disciplineVacations={disciplineVacations}
+              onToggleDiscipline={(habit, dateKey) => void toggleDisciplineLog(habit, dateKey)}
+            />
             : loading
               ? <div className="loading-state"><span className="loader" /> Gathering your tasks…</div>
               : <TaskList tasks={filteredTasks} filter={filter} onToggle={toggleTask} onToggleSubtask={toggleSubtask} onEdit={(task) => { setEditing(task); setDialogOpen(true) }} onDelete={deleteTask} onFocus={selectFocusTask} busyId={busyId} onAdd={() => openNewTask()} />}
@@ -797,12 +1011,12 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
         </section>
       </main>
       {dialogOpen && <TaskDialog task={editing} initialDate={initialDate} onClose={() => { setDialogOpen(false); setEditing(null); setInitialDate('') }} onSave={saveTask} />}
-      {disciplineDialogOpen && <DisciplineHabitDialog onClose={() => setDisciplineDialogOpen(false)} onSave={saveDisciplineHabit} />}
+      {disciplineDialogOpen && <DisciplineHabitDialog habit={disciplineEditing} onClose={() => { setDisciplineDialogOpen(false); setDisciplineEditing(null) }} onSave={saveDisciplineHabit} />}
     </div>
   )
 }
 
-function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineHabits, disciplineLogs, loading, busyTaskId, busyDisciplineId, taskOrderBusy, onToggleTask, onToggleSubtask, onReorderTasks, onOpenTask, onFocusTask, onAddTask, onOpenTasks, onOpenStudy, onToggleDiscipline, onAddDiscipline, onOpenDiscipline }: {
+function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineHabits, disciplineLogs, loading, busyTaskId, busyDisciplineId, taskOrderBusy, onToggleTask, onToggleSubtask, onReorderTasks, onOpenTask, onFocusTask, onAddTask, onOpenTasks, onOpenStudy, onToggleDiscipline, onAddDiscipline, onEditDiscipline, onOpenDiscipline }: {
   client: SupabaseClient
   userId: string
   date: Date
@@ -824,6 +1038,7 @@ function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineH
   onOpenStudy: () => void
   onToggleDiscipline: (habit: DisciplineHabit) => void
   onAddDiscipline: () => void
+  onEditDiscipline: (habit: DisciplineHabit) => void
   onOpenDiscipline: () => void
 }) {
   const [studyQueueCount, setStudyQueueCount] = useState(0)
@@ -918,6 +1133,7 @@ function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineH
             <button className={`my-day-check ${done ? 'checked' : ''}`} aria-label={done ? `Undo ${habit.title}` : `Complete ${habit.title}`} disabled={busyDisciplineId === habit.id} onClick={() => onToggleDiscipline(habit)}>{done && <Check size={13} />}</button>
             <div className="my-day-item-copy"><strong>{habit.title}</strong><span>{habit.cue_time ? `${formatTime(habit.cue_time)} · ` : ''}Minimum: {habit.minimum_action}</span></div>
             {done && <span className="my-day-status done-status">Done</span>}
+            <button className="my-day-edit-discipline" aria-label={`Edit ${habit.title}`} onClick={() => onEditDiscipline(habit)}><Pencil size={12} /><span>Edit</span></button>
           </article>
         })}</div> : <div className="my-day-empty"><ShieldCheck size={17} /><span>No commitments scheduled today.</span></div>}
         <button className="my-day-view-all" onClick={onOpenDiscipline}>Open discipline coach <ArrowRight size={13} /></button>
@@ -1128,6 +1344,17 @@ function formatTime(value: string) {
   return new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(2000, 0, 1, Number(hours), Number(minutes)))
 }
 
+function effectiveSchedule(schedules: DisciplineSchedule[], habit: DisciplineHabit, dateKey: string) {
+  const matches = schedules
+    .filter((schedule) => schedule.habit_id === habit.id && schedule.effective_from <= dateKey)
+    .sort((a, b) => b.effective_from.localeCompare(a.effective_from))
+  return matches[0] ?? {
+    days_of_week: habit.days_of_week,
+    frequency_type: habit.frequency_type ?? 'weekdays',
+    weekly_target: habit.weekly_target,
+  }
+}
+
 function getDefaultStudyEndTime(startTime: string) {
   const [hours = '18', minutes = '00'] = startTime.split(':')
   const endMinutes = (Number(hours) * 60 + Number(minutes) + 45) % (24 * 60)
@@ -1186,9 +1413,11 @@ function getReminderSortDate(reminder: StudyReminder, now: Date): Date | null {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), Number(hours), Number(minutes))
 }
 
-function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSupported, notificationPermission, notificationsEnabled, onEnableNotifications, onAdd, onToggleLog, onToggleHabit, onDeleteHabit, busyId }: {
+function DisciplineDashboard({ habits, logs, schedules, vacations, loading, todayKey, notificationsSupported, notificationPermission, notificationsEnabled, onEnableNotifications, onAdd, onEdit, onToggleLog, onToggleHabit, onBackfillHabit, onVacationHabit, onArchiveHabit, onDeleteHabit, busyId }: {
   habits: DisciplineHabit[]
   logs: DisciplineLog[]
+  schedules: DisciplineSchedule[]
+  vacations: DisciplineVacation[]
   loading: boolean
   todayKey: string
   notificationsSupported: boolean
@@ -1196,14 +1425,23 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
   notificationsEnabled: boolean
   onEnableNotifications: () => void
   onAdd: () => void
+  onEdit: (habit: DisciplineHabit) => void
   onToggleLog: (habit: DisciplineHabit) => void
   onToggleHabit: (habit: DisciplineHabit) => void
+  onBackfillHabit: (habit: DisciplineHabit) => void
+  onVacationHabit: (habit: DisciplineHabit) => void
+  onArchiveHabit: (habit: DisciplineHabit) => void
   onDeleteHabit: (habit: DisciplineHabit) => void
   busyId: string
 }) {
   const activeHabits = habits.filter((habit) => habit.active)
   const weekday = new Date(`${todayKey}T12:00:00`).getDay()
-  const todaysHabits = activeHabits.filter((habit) => habit.days_of_week.includes(weekday))
+  const todaysHabits = activeHabits.filter((habit) => {
+    const schedule = effectiveSchedule(schedules, habit, todayKey)
+    return schedule.frequency_type === 'weekly'
+      ? true
+      : schedule.days_of_week.includes(weekday)
+  })
   const doneToday = todaysHabits.filter((habit) => logs.some((log) => log.habit_id === habit.id && log.completed_on === todayKey)).length
   const weekStart = new Date(`${todayKey}T12:00:00`)
   weekStart.setDate(weekStart.getDate() - 6)
@@ -1220,11 +1458,33 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
     date.setDate(date.getDate() + index)
     return localDateKey(date)
   })
+  const heatmapStart = new Date(`${todayKey}T12:00:00`)
+  heatmapStart.setDate(heatmapStart.getDate() - 364)
+  const heatmapKeys = Array.from({ length: 365 }, (_, index) => {
+    const date = new Date(heatmapStart)
+    date.setDate(date.getDate() + index)
+    return localDateKey(date)
+  })
+  const heatmapOffset = new Date(`${heatmapKeys[0]}T12:00:00`).getDay()
+  const heatmapMonths = heatmapKeys.reduce<Array<{ label: string; week: number }>>((months, dateKey, index) => {
+    const date = new Date(`${dateKey}T12:00:00`)
+    if (index !== 0 && date.getDate() !== 1) return months
+    const week = Math.floor((index + heatmapOffset) / 7) + 1
+    months.push({
+      label: new Intl.DateTimeFormat('en', { month: 'short' }).format(date),
+      week: Math.max(week, (months.at(-1)?.week ?? 0) + 1),
+    })
+    return months
+  }, [])
+  const heatmapTrailing = 54 * 7 - heatmapOffset - heatmapKeys.length
   const historyByDay = historyKeys.map((dateKey) => {
     const date = new Date(`${dateKey}T12:00:00`)
-    const plannedHabits = activeHabits.filter((habit) =>
-      dateKey >= localDateKey(new Date(habit.created_at)) && habit.days_of_week.includes(date.getDay()),
-    )
+    const plannedHabits = activeHabits.filter((habit) => {
+      if (dateKey < localDateKey(new Date(habit.created_at))) return false
+      const schedule = effectiveSchedule(schedules, habit, dateKey)
+      if (vacations.some((vacation) => vacation.habit_id === habit.id && dateKey >= vacation.start_date && dateKey <= vacation.end_date)) return false
+      return schedule.frequency_type === 'weekly' || schedule.days_of_week.includes(date.getDay())
+    })
     const completed = plannedHabits.filter((habit) => completedKeys.has(`${habit.id}:${dateKey}`)).length
     return { dateKey, planned: plannedHabits.length, completed }
   })
@@ -1247,8 +1507,11 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
   })
   const habitProgress = activeHabits.map((habit) => {
     const planned = historyByDay.reduce((total, day) => {
+      if (day.dateKey < localDateKey(new Date(habit.created_at))) return total
+      if (vacations.some((vacation) => vacation.habit_id === habit.id && day.dateKey >= vacation.start_date && day.dateKey <= vacation.end_date)) return total
       const date = new Date(`${day.dateKey}T12:00:00`)
-      return total + Number(day.dateKey >= localDateKey(new Date(habit.created_at)) && habit.days_of_week.includes(date.getDay()))
+      const schedule = effectiveSchedule(schedules, habit, day.dateKey)
+      return total + Number(schedule.frequency_type === 'weekly' || schedule.days_of_week.includes(date.getDay()))
     }, 0)
     const completed = historyKeys.reduce((total, dateKey) =>
       total + Number(completedKeys.has(`${habit.id}:${dateKey}`)), 0)
@@ -1265,33 +1528,52 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
   for (const habit of activeHabits) {
     for (const dateKey of weekKeys) {
       if (dateKey < localDateKey(new Date(habit.created_at))) continue
+      if (vacations.some((vacation) => vacation.habit_id === habit.id && dateKey >= vacation.start_date && dateKey <= vacation.end_date)) continue
       const date = new Date(`${dateKey}T12:00:00`)
-      if (!habit.days_of_week.includes(date.getDay())) continue
+      const schedule = effectiveSchedule(schedules, habit, dateKey)
+      if (schedule.frequency_type !== 'weekly' && !schedule.days_of_week.includes(date.getDay())) continue
       scheduledThisWeek += 1
       if (completedKeys.has(`${habit.id}:${dateKey}`)) completedThisWeek += 1
     }
   }
   const weeklyRate = scheduledThisWeek ? Math.round((completedThisWeek / scheduledThisWeek) * 100) : 0
-  const bestStreak = Math.max(0, ...activeHabits.map((habit) => getHabitStreak(habit, completedKeys, todayKey)))
+  const bestStreak = Math.max(0, ...activeHabits.map((habit) => getHabitStreak(habit, completedKeys, todayKey, schedules, vacations)))
   const doneByDay = weekKeys.map((dateKey) => {
-    const planned = activeHabits.filter((habit) => dateKey >= localDateKey(new Date(habit.created_at)) && habit.days_of_week.includes(new Date(`${dateKey}T12:00:00`).getDay()))
+    const planned = activeHabits.filter((habit) => {
+      if (dateKey < localDateKey(new Date(habit.created_at))) return false
+      if (vacations.some((vacation) => vacation.habit_id === habit.id && dateKey >= vacation.start_date && dateKey <= vacation.end_date)) return false
+      const date = new Date(`${dateKey}T12:00:00`)
+      const schedule = effectiveSchedule(schedules, habit, dateKey)
+      return schedule.frequency_type === 'weekly' || schedule.days_of_week.includes(date.getDay())
+    })
     const completed = planned.filter((habit) => completedKeys.has(`${habit.id}:${dateKey}`)).length
     return { dateKey, planned: planned.length, completed }
   })
 
   function renderHabit(habit: DisciplineHabit, scheduledToday: boolean) {
     const complete = completedKeys.has(`${habit.id}:${todayKey}`)
-    const streak = getHabitStreak(habit, completedKeys, todayKey)
+    const streak = getHabitStreak(habit, completedKeys, todayKey, schedules, vacations)
+    const recoveryMode = scheduledToday && !complete && isHabitInRecovery(habit, completedKeys, todayKey, schedules, vacations)
+    const milestone = streak >= 66 ? 66 : streak >= 21 ? 21 : streak >= 7 ? 7 : 0
+    const todaySchedule = effectiveSchedule(schedules, habit, todayKey)
+    const onVacation = vacations.some((vacation) =>
+      vacation.habit_id === habit.id && todayKey >= vacation.start_date && todayKey <= vacation.end_date)
     return <article className={`discipline-habit-card ${complete ? 'discipline-habit-complete' : ''}`} key={habit.id}>
       <button className={`discipline-check ${complete ? 'checked' : ''}`} aria-label={complete ? `Undo ${habit.title} check-in` : `Complete ${habit.title}`} disabled={busyId === habit.id || !scheduledToday} onClick={() => onToggleLog(habit)}>{complete && <Check size={15} />}</button>
       <div className="discipline-habit-main">
-        <div className="discipline-habit-title-row"><h3>{habit.title}</h3>{streak > 0 && <span className="discipline-streak"><Flame size={13} /> {streak} day streak</span>}</div>
-        <p><strong>Minimum:</strong> {habit.minimum_action}</p>
-        <span className="discipline-habit-meta">{scheduledToday ? habit.cue_time ? `Cue · ${formatTime(habit.cue_time)}` : 'Scheduled today' : `On ${habit.days_of_week.map((day) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day]).join(', ')}`}</span>
+        <div className="discipline-habit-title-row"><h3>{habit.title}</h3>{streak > 0 && <span className="discipline-streak"><Flame size={13} /> {streak} scheduled-day streak</span>}{milestone > 0 && <span className="discipline-milestone">{milestone} kept promises</span>}{recoveryMode && <span className="discipline-recovery">Recovery · keep it tiny</span>}</div>
+        <p><strong>Minimum:</strong> {habit.minimum_action}{habit.target_action ? <> <span>· Target: {habit.target_action}</span></> : null}</p>
+        {habit.identity_line && <p className="discipline-identity">I’m someone who {habit.identity_line}</p>}
+        {onVacation && <span className="discipline-habit-meta">Vacation mode · streak neutral</span>}
+        <span className="discipline-habit-meta">{scheduledToday ? habit.anchor_cue ? `After ${habit.anchor_cue}, I will ${habit.minimum_action}` : habit.cue_time ? `Cue · ${formatTime(habit.cue_time)}` : 'Scheduled today' : `On ${(todaySchedule.days_of_week ?? habit.days_of_week).map((day) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][day]).join(', ')}`}</span>
         <div className="discipline-week-dots" aria-label="Last seven days">
           {doneByDay.map(({ dateKey }) => {
             const date = new Date(`${dateKey}T12:00:00`)
-            const isPlanned = dateKey >= localDateKey(new Date(habit.created_at)) && habit.days_of_week.includes(date.getDay())
+            const schedule = effectiveSchedule(schedules, habit, dateKey)
+            const neutral = vacations.some((vacation) =>
+              vacation.habit_id === habit.id && dateKey >= vacation.start_date && dateKey <= vacation.end_date)
+            const isPlanned = !neutral && dateKey >= localDateKey(new Date(habit.created_at)) &&
+              (schedule.frequency_type === 'weekly' || schedule.days_of_week.includes(date.getDay()))
             const isDone = completedKeys.has(`${habit.id}:${dateKey}`)
             return <span key={dateKey} title={`${new Intl.DateTimeFormat('en', { weekday: 'short' }).format(date)}${isDone ? ' · complete' : isPlanned ? ' · planned' : ' · rest day'}`} className={`discipline-day-dot ${isDone ? 'done' : isPlanned ? 'planned' : ''}`} />
           })}
@@ -1299,7 +1581,11 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
         </div>
       </div>
       {!scheduledToday && <span className="discipline-next-label">Rest day</span>}
+      <button className="discipline-pause" onClick={() => onEdit(habit)} aria-label={`Edit ${habit.title}`} title="Edit commitment"><span>Edit</span></button>
+      <button className="discipline-pause" onClick={() => onBackfillHabit(habit)} aria-label={`Backfill ${habit.title}`} title="Backfill yesterday or 2–3 days ago"><span>Backfill</span></button>
+      <button className="discipline-pause" onClick={() => onVacationHabit(habit)} aria-label={`Set vacation for ${habit.title}`} title="Vacation mode"><span>Vacation</span></button>
       <button className="discipline-pause" onClick={() => onToggleHabit(habit)} aria-label={`Pause ${habit.title}`} title="Pause commitment"><span>Pause</span></button>
+      <button className="discipline-pause" onClick={() => onArchiveHabit(habit)} aria-label={`Archive ${habit.title}`} title="Archive commitment"><span>Archive</span></button>
       <button className="discipline-delete" onClick={() => onDeleteHabit(habit)} disabled={busyId === habit.id} aria-label={`Delete ${habit.title}`} title="Delete commitment"><X size={15} /></button>
     </article>
   }
@@ -1307,7 +1593,22 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
   return <div className="discipline-page">
     <div className="welcome-row discipline-welcome">
       <div><span className="eyebrow"><ShieldCheck size={14} /> KEEP PROMISES TO YOURSELF</span><h1>Discipline, built daily.</h1><p>Make the commitment small enough to keep. Consistency beats intensity.</p></div>
-      <button className="button button-primary add-task-button" onClick={onAdd}><Plus size={18} /> Add commitment</button>
+      <div className="discipline-header-actions"><button className="button button-secondary" onClick={() => {
+        const rows = [['habit','date','tier','note','missed_reason'], ...logs.map((log) => [
+          habits.find((habit) => habit.id === log.habit_id)?.title ?? log.habit_id,
+          log.local_date ?? log.completed_on,
+          log.tier ?? '',
+          log.note ?? '',
+          log.missed_reason ?? '',
+        ])]
+        const csv = rows.map((row) => row.map((value) => `"${String(value).replaceAll('"', '""')}"`).join(',')).join('\n')
+        const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `daymark-discipline-${todayKey}.csv`
+        link.click()
+        URL.revokeObjectURL(url)
+      }}>Export CSV</button><button className="button button-primary add-task-button" onClick={onAdd}><Plus size={18} /> Add commitment</button></div>
     </div>
     <section className="discipline-hero">
       <div className="discipline-hero-copy"><span><Flame size={15} /> THE DISCIPLINE LOOP</span><h2>Show up. Keep it small. Repeat.</h2><p>Choose a reliable cue and a minimum version you can do even on a hard day. If you miss, restart today—no catch-up punishment.</p></div>
@@ -1370,6 +1671,25 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
           <div className="habit-progress-track" role="progressbar" aria-label={`${habit.title} consistency`} aria-valuenow={rate} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${rate}%` }} /></div>
         </div>)}</div>
       </section>
+      <section className="discipline-chart-card discipline-heatmap">
+        <div className="discipline-chart-heading"><div><span className="chart-eyebrow">YEAR VIEW</span><h2>A year of consistency</h2><p>Each square is a day. Deeper green means more check-ins completed.</p></div><span className="discipline-heatmap-range">{new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${heatmapKeys[0]}T12:00:00`))} – {new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(`${todayKey}T12:00:00`))}</span></div>
+        <div className="discipline-heatmap-wrap">
+          <div className="discipline-heatmap-weekdays" aria-hidden="true"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+          <div className="discipline-heatmap-plot">
+            <div className="discipline-heatmap-months" aria-hidden="true">{heatmapMonths.map(({ label, week }, index) => <span key={`${label}-${index}`} style={{ gridColumnStart: week }}>{label}</span>)}</div>
+            <div className="discipline-heatmap-grid" role="img" aria-label="Daily discipline check-ins for the last 365 days">
+          {Array.from({ length: heatmapOffset }, (_, index) => <span key={`heatmap-spacer-${index}`} className="discipline-heatmap-day heatmap-empty" />)}
+          {heatmapKeys.map((dateKey) => {
+            const completed = activeHabits.filter((habit) => completedKeys.has(`${habit.id}:${dateKey}`)).length
+            const level = Math.min(4, completed)
+            return <span key={dateKey} className={`discipline-heatmap-day level-${level}`} title={`${dateKey}: ${completed} ${completed === 1 ? 'check-in' : 'check-ins'}`} />
+          })}
+          {Array.from({ length: heatmapTrailing }, (_, index) => <span key={`heatmap-trailing-${index}`} className="discipline-heatmap-day heatmap-empty" />)}
+            </div>
+          </div>
+        </div>
+        <div className="discipline-heatmap-legend"><span>Less</span><i className="level-0" /><i className="level-1" /><i className="level-2" /><i className="level-3" /><i className="level-4" /><span>More</span></div>
+      </section>
     </>}
     <section className="discipline-commitments">
       <div className="study-section-heading"><div><span className="chart-eyebrow">YOUR COMMITMENTS</span><h2>Today’s promises</h2><p>Do the minimum first. You can always do more.</p></div><span className="study-library-count">{todaysHabits.length} scheduled</span></div>
@@ -1377,37 +1697,79 @@ function DisciplineDashboard({ habits, logs, loading, todayKey, notificationsSup
         : todaysHabits.length ? <div className="discipline-habit-list">{todaysHabits.map((habit) => renderHabit(habit, true))}</div>
           : <div className="discipline-empty"><span className="study-empty-icon"><ShieldCheck size={21} /></span><h3>{activeHabits.length ? 'A planned rest day.' : 'Start with one promise.'}</h3><p>{activeHabits.length ? 'Your routine has no commitments scheduled today. Rest is part of a sustainable system.' : 'Pick one small action you can reliably repeat. Build from consistency, not a perfect plan.'}</p><button className="button button-secondary" onClick={onAdd}><Plus size={16} /> {activeHabits.length ? 'Add a commitment' : 'Create your first commitment'}</button></div>}
     </section>
-    {activeHabits.some((habit) => !habit.days_of_week.includes(weekday)) && <section className="discipline-commitments"><div className="study-section-heading"><div><span className="chart-eyebrow">COMING UP</span><h2>Other days</h2><p>These commitments are scheduled for later in your week.</p></div></div><div className="discipline-habit-list">{activeHabits.filter((habit) => !habit.days_of_week.includes(weekday)).map((habit) => renderHabit(habit, false))}</div></section>}
+    {activeHabits.some((habit) => {
+      const schedule = effectiveSchedule(schedules, habit, todayKey)
+      return schedule.frequency_type === 'weekdays' && !schedule.days_of_week.includes(weekday)
+    }) && <section className="discipline-commitments"><div className="study-section-heading"><div><span className="chart-eyebrow">COMING UP</span><h2>Other days</h2><p>These commitments are scheduled for later in your week.</p></div></div><div className="discipline-habit-list">{activeHabits.filter((habit) => {
+      const schedule = effectiveSchedule(schedules, habit, todayKey)
+      return schedule.frequency_type === 'weekdays' && !schedule.days_of_week.includes(weekday)
+    }).map((habit) => renderHabit(habit, false))}</div></section>}
     {habits.some((habit) => !habit.active) && <section className="discipline-commitments"><div className="study-section-heading"><div><span className="chart-eyebrow">ON PAUSE</span><h2>Paused commitments</h2><p>Resume when you’re ready to recommit.</p></div></div><div className="discipline-habit-list">{habits.filter((habit) => !habit.active).map((habit) => <article className="discipline-paused-card" key={habit.id}><div><strong>{habit.title}</strong><span>{habit.minimum_action}</span></div><div className="discipline-paused-actions"><button className="discipline-resume" onClick={() => onToggleHabit(habit)}>Resume</button><button className="discipline-delete" onClick={() => onDeleteHabit(habit)} disabled={busyId === habit.id} aria-label={`Delete ${habit.title}`} title="Delete commitment"><X size={15} /></button></div></article>)}</div></section>}
   </div>
 }
 
-function getHabitStreak(habit: DisciplineHabit, completedKeys: Set<string>, todayKey: string) {
+function getHabitStreak(habit: DisciplineHabit, completedKeys: Set<string>, todayKey: string, schedules: DisciplineSchedule[], vacations: DisciplineVacation[]) {
   const createdKey = localDateKey(new Date(habit.created_at))
   const today = new Date(`${todayKey}T12:00:00`)
   let count = 0
   let offset = 0
-  if (habit.days_of_week.includes(today.getDay()) && !completedKeys.has(`${habit.id}:${todayKey}`)) offset = -1
+  const todaySchedule = effectiveSchedule(schedules, habit, todayKey)
+  const scheduledToday = todaySchedule.frequency_type === 'weekly'
+    ? true
+    : todaySchedule.days_of_week.includes(today.getDay())
+  const vacationToday = vacations.some((vacation) =>
+    vacation.habit_id === habit.id && todayKey >= vacation.start_date && todayKey <= vacation.end_date)
+  if (scheduledToday && !vacationToday && !completedKeys.has(`${habit.id}:${todayKey}`)) offset = -1
   for (; offset >= -365; offset -= 1) {
     const date = new Date(today)
     date.setDate(date.getDate() + offset)
     const dateKey = localDateKey(date)
     if (dateKey < createdKey) break
-    if (!habit.days_of_week.includes(date.getDay())) continue
+    if (vacations.some((vacation) =>
+      vacation.habit_id === habit.id && dateKey >= vacation.start_date && dateKey <= vacation.end_date)) continue
+    const schedule = effectiveSchedule(schedules, habit, dateKey)
+    if (schedule.frequency_type !== 'weekly' && !schedule.days_of_week.includes(date.getDay())) continue
     if (!completedKeys.has(`${habit.id}:${dateKey}`)) break
     count += 1
   }
   return count
 }
 
-function DisciplineHabitDialog({ onClose, onSave }: {
+function isHabitInRecovery(habit: DisciplineHabit, completedKeys: Set<string>, todayKey: string, schedules: DisciplineSchedule[], vacations: DisciplineVacation[]) {
+  const today = new Date(`${todayKey}T12:00:00`)
+  const createdKey = localDateKey(new Date(habit.created_at))
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const date = new Date(today)
+    date.setDate(date.getDate() - offset)
+    const dateKey = localDateKey(date)
+    if (dateKey < createdKey) return false
+    if (vacations.some((vacation) =>
+      vacation.habit_id === habit.id && dateKey >= vacation.start_date && dateKey <= vacation.end_date)) continue
+    const schedule = effectiveSchedule(schedules, habit, dateKey)
+    if (schedule.frequency_type === 'weekly') continue
+    if (!schedule.days_of_week.includes(date.getDay())) continue
+    return !completedKeys.has(`${habit.id}:${dateKey}`)
+  }
+  return false
+}
+
+function DisciplineHabitDialog({ habit, onClose, onSave }: {
+  habit?: DisciplineHabit | null
   onClose: () => void
   onSave: (draft: DisciplineHabitDraft) => Promise<boolean>
 }) {
-  const [title, setTitle] = useState('')
-  const [minimumAction, setMinimumAction] = useState('')
-  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5])
-  const [cueTime, setCueTime] = useState('')
+  const [title, setTitle] = useState(habit?.title ?? '')
+  const [minimumAction, setMinimumAction] = useState(habit?.minimum_action ?? '')
+  const [targetAction, setTargetAction] = useState(habit?.target_action ?? '')
+  const [days, setDays] = useState<number[]>(habit?.days_of_week ?? [1, 2, 3, 4, 5])
+  const [frequencyType, setFrequencyType] = useState<'weekdays' | 'weekly'>(habit?.frequency_type ?? 'weekdays')
+  const [weeklyTarget, setWeeklyTarget] = useState(habit?.weekly_target ?? 3)
+  const [cueTime, setCueTime] = useState(habit?.cue_time?.slice(0, 5) ?? '')
+  const [anchorCue, setAnchorCue] = useState(habit?.anchor_cue ?? '')
+  const [identityLine, setIdentityLine] = useState(habit?.identity_line ?? '')
+  const [timeOfDay, setTimeOfDay] = useState<'' | 'morning' | 'afternoon' | 'evening'>(habit?.time_of_day ?? '')
+  const [estimatedMinutes, setEstimatedMinutes] = useState(habit?.estimated_minutes?.toString() ?? '')
+  const [linkedCourse, setLinkedCourse] = useState(habit?.linked_course ?? '')
   const [busy, setBusy] = useState(false)
   const [formError, setFormError] = useState('')
   function toggleDay(day: number) {
@@ -1415,22 +1777,50 @@ function DisciplineHabitDialog({ onClose, onSave }: {
   }
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (days.length === 0) {
+    if (frequencyType === 'weekdays' && days.length === 0) {
       setFormError('Choose at least one day for this commitment.')
       return
     }
+    if (!title.trim() || !minimumAction.trim()) {
+      setFormError('Add a name and a minimum action.')
+      return
+    }
     setBusy(true)
-    const saved = await onSave({ title, minimum_action: minimumAction, days_of_week: days, cue_time: cueTime })
+    const saved = await onSave({
+      title,
+      minimum_action: minimumAction,
+      target_action: targetAction,
+      days_of_week: days,
+      frequency_type: frequencyType,
+      weekly_target: weeklyTarget,
+      cue_time: cueTime,
+      anchor_cue: anchorCue,
+      identity_line: identityLine,
+      time_of_day: timeOfDay,
+      estimated_minutes: estimatedMinutes ? Number(estimatedMinutes) : null,
+      linked_course: linkedCourse,
+      color: habit?.color ?? '',
+      icon: habit?.icon ?? '',
+    })
     setBusy(false)
     if (saved) onClose()
   }
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><form className="task-modal discipline-modal" onSubmit={(event) => void submit(event)}>
-    <div className="modal-heading"><div><span className="eyebrow"><ShieldCheck size={13} /> MAKE A PROMISE YOU CAN KEEP</span><h2>Create a commitment</h2></div><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={18} /></button></div>
+    <div className="modal-heading"><div><span className="eyebrow"><ShieldCheck size={13} /> MAKE A PROMISE YOU CAN KEEP</span><h2>{habit ? 'Edit commitment' : 'Create a commitment'}</h2></div><button type="button" className="icon-button" aria-label="Close dialog" onClick={onClose}><X size={18} /></button></div>
     <p className="study-form-intro">Start with one or two habits. Pick a clear cue and define the smallest version that still counts.</p>
     <label>What will you practice?<input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Read, stretch, review notes" maxLength={70} required /></label>
     <label>Your minimum version<input value={minimumAction} onChange={(event) => setMinimumAction(event.target.value)} placeholder="e.g. Read one page" maxLength={120} required /></label>
-    <fieldset className="study-day-picker"><legend>Commit on</legend>{[['M', 1], ['T', 2], ['W', 3], ['T', 4], ['F', 5], ['S', 6], ['S', 0]].map(([label, day], index) => <button key={`${day}-${index}`} type="button" className={days.includes(Number(day)) ? 'study-day selected' : 'study-day'} aria-pressed={days.includes(Number(day))} onClick={() => toggleDay(Number(day))}>{label}</button>)}</fieldset>
+    <label>Target version <span className="optional-label">OPTIONAL</span><input value={targetAction} onChange={(event) => setTargetAction(event.target.value)} placeholder="e.g. Read for 20 minutes" maxLength={120} /></label>
+    <label>Frequency<select value={frequencyType} onChange={(event) => setFrequencyType(event.target.value as 'weekdays' | 'weekly')}><option value="weekdays">Specific weekdays</option><option value="weekly">Times per week</option></select></label>
+    {frequencyType === 'weekdays'
+      ? <fieldset className="study-day-picker"><legend>Commit on</legend>{[['M', 1], ['T', 2], ['W', 3], ['T', 4], ['F', 5], ['S', 6], ['S', 0]].map(([label, day], index) => <button key={`${day}-${index}`} type="button" className={days.includes(Number(day)) ? 'study-day selected' : 'study-day'} aria-pressed={days.includes(Number(day))} onClick={() => toggleDay(Number(day))}>{label}</button>)}</fieldset>
+      : <label>Times per week<select value={weeklyTarget} onChange={(event) => setWeeklyTarget(Number(event.target.value))}>{[1,2,3,4,5,6,7].map((value) => <option key={value} value={value}>{value} times</option>)}</select></label>}
     <label>Daily cue time <span className="optional-label">OPTIONAL</span><input type="time" value={cueTime} onChange={(event) => setCueTime(event.target.value)} /></label>
+    <label>Implementation intention <span className="optional-label">OPTIONAL</span><input value={anchorCue} onChange={(event) => setAnchorCue(event.target.value)} placeholder="After I finish lunch" maxLength={120} /></label>
+    <label>Why / identity line <span className="optional-label">OPTIONAL</span><input value={identityLine} onChange={(event) => setIdentityLine(event.target.value)} placeholder="I’m someone who keeps learning" maxLength={140} /></label>
+    <label>Time of day<select value={timeOfDay} onChange={(event) => setTimeOfDay(event.target.value as typeof timeOfDay)}><option value="">Any time</option><option value="morning">Morning</option><option value="afternoon">Afternoon</option><option value="evening">Evening</option></select></label>
+    <label>Estimated minutes <span className="optional-label">OPTIONAL</span><input type="number" min="1" max="1440" value={estimatedMinutes} onChange={(event) => setEstimatedMinutes(event.target.value)} /></label>
+    <label>Linked course <span className="optional-label">OPTIONAL</span><input value={linkedCourse} onChange={(event) => setLinkedCourse(event.target.value)} placeholder="e.g. Biology 101" maxLength={120} /></label>
     {formError && <p className="form-error" role="alert">{formError}</p>}
     <div className="study-form-tip"><Sparkles size={14} /><span>Attach it to a stable cue: “After breakfast, I’ll read one page.” The minimum action keeps the promise alive on difficult days.</span></div>
     <div className="modal-actions"><button type="button" className="button button-quiet" onClick={onClose}>Cancel</button><button className="button button-primary" disabled={busy}>{busy ? 'Saving…' : 'Create commitment'} <ArrowRight size={16} /></button></div>

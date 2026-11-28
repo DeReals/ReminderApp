@@ -74,10 +74,23 @@ export type DisciplineHabit = {
   user_id: string
   title: string
   minimum_action: string
+  target_action: string | null
   days_of_week: number[]
   cue_time: string | null
   active: boolean
   created_at: string
+  archived_at: string | null
+  anchor_cue: string | null
+  identity_line: string | null
+  time_of_day: 'morning' | 'afternoon' | 'evening' | null
+  estimated_minutes: number | null
+  linked_course: string | null
+  color: string | null
+  icon: string | null
+  sort_order: number
+  frequency_type: 'weekdays' | 'weekly'
+  weekly_target: number | null
+  day_ends_at: string
 }
 
 export type DisciplineLog = {
@@ -85,11 +98,26 @@ export type DisciplineLog = {
   user_id: string
   habit_id: string
   completed_on: string
+  local_date: string
+  tier: 'minimum' | 'full' | 'exceeded' | null
+  note: string | null
+  missed_reason: string | null
+  completed_at: string | null
 }
 
 export type DisciplineHabitDraft = {
   title: string
   minimum_action: string
+  target_action: string
   days_of_week: number[]
+  frequency_type: 'weekdays' | 'weekly'
+  weekly_target: number
   cue_time: string
+  anchor_cue: string
+  identity_line: string
+  time_of_day: '' | 'morning' | 'afternoon' | 'evening'
+  estimated_minutes: number | null
+  linked_course: string
+  color: string
+  icon: string
 }

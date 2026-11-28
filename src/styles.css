@@ -796,6 +796,32 @@ a { color: inherit; text-decoration: none; }
 .study-filter-empty button { padding: 4px; border: 0; background: transparent; color: #467452; font-size: 10px; font-weight: 600; cursor: pointer; }
 
 .discipline-page { display: grid; gap: 22px; }
+.discipline-header-actions { display: flex; gap: 8px; align-items: center; }
+.discipline-toast { position: fixed; right: 24px; bottom: 24px; z-index: 50; display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 10px 12px; border: 1px solid #d8e4da; border-radius: 10px; background: #fff; box-shadow: 0 12px 32px rgba(52,68,58,.16); color: #34443a; font-size: 12px; }
+.discipline-toast button { border: 0; background: transparent; color: #477650; font-weight: 700; cursor: pointer; }
+.discipline-heatmap { overflow: hidden; }
+.discipline-heatmap .discipline-chart-heading { min-height: 0; margin-bottom: 17px; }
+.discipline-heatmap-range { flex: 0 0 auto; padding: 5px 8px; border: 1px solid #e7ece6; border-radius: 999px; background: #f8faf7; color: #748075; font-size: 8px; font-weight: 600; white-space: nowrap; }
+.discipline-heatmap-wrap { display: flex; align-items: stretch; gap: 9px; }
+.discipline-heatmap-weekdays { flex: 0 0 25px; display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); gap: 1px; color: #929b93; font-size: 8px; }
+.discipline-heatmap-weekdays span { display: flex; align-items: center; }
+.discipline-heatmap-plot { flex: 1 1 auto; min-width: 0; width: 100%; }
+.discipline-heatmap-months { height: 15px; display: grid; grid-template-columns: repeat(54, minmax(0, 1fr)); gap: 1px; color: #929b93; font-size: 8px; }
+.discipline-heatmap-months span { grid-row: 1; }
+.discipline-heatmap-grid { width: 100%; aspect-ratio: 54 / 7; display: grid; grid-auto-flow: column; grid-template-columns: repeat(54, minmax(0, 1fr)); grid-template-rows: repeat(7, minmax(0, 1fr)); gap: 1px; }
+.discipline-heatmap-day { min-width: 0; min-height: 0; border: 1px solid #e8ede8; border-radius: 3px; background: #f2f4f1; transition: transform .15s, border-color .15s; }
+.discipline-heatmap-day:not(.heatmap-empty):hover { z-index: 1; transform: scale(1.12); border-color: #9ab69c; }
+.discipline-heatmap-day.level-1 { border-color: #d7e5d7; background: #dce8dc; }
+.discipline-heatmap-day.level-2 { border-color: #c1d7c3; background: #b7ceb7; }
+.discipline-heatmap-day.level-3 { border-color: #9fbea2; background: #7fa886; }
+.discipline-heatmap-day.level-4 { border-color: #477650; background: #477650; }
+.discipline-heatmap-day.heatmap-empty { border-color: transparent; background: transparent; }
+.discipline-heatmap-legend { width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 5px; margin-top: 11px; color: #929b93; font-size: 8px; }
+.discipline-heatmap-legend i { width: 11px; height: 11px; border: 1px solid #e8ede8; border-radius: 3px; background: #f2f4f1; }
+.discipline-heatmap-legend i.level-1 { border-color: #d7e5d7; background: #dce8dc; }
+.discipline-heatmap-legend i.level-2 { border-color: #c1d7c3; background: #b7ceb7; }
+.discipline-heatmap-legend i.level-3 { border-color: #9fbea2; background: #7fa886; }
+.discipline-heatmap-legend i.level-4 { border-color: #477650; background: #477650; }
 .discipline-welcome { margin-bottom: 0; }
 .discipline-hero { display: flex; align-items: center; justify-content: space-between; gap: 25px; padding: 22px 24px; border: 1px solid #dfe9df; border-radius: 12px; background: linear-gradient(115deg, #f1f7f0 0%, #fbfcfa 68%, #f8f6ee 100%); }
 .discipline-hero-copy > span { display: inline-flex; align-items: center; gap: 6px; color: #638369; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
@@ -860,6 +886,8 @@ a { color: inherit; text-decoration: none; }
 .discipline-habit-main > p strong { color: #58665b; }
 .discipline-habit-meta { color: #979e98; font-size: 9px; }
 .discipline-streak { display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px; border-radius: 999px; background: #fbf2e7; color: #a0743c; font-size: 8px; font-weight: 600; }
+.discipline-milestone { padding: 3px 6px; border: 1px solid #e6eadf; border-radius: 999px; background: #f7f8f2; color: #7d8058; font-size: 8px; font-weight: 600; }
+.discipline-recovery { padding: 3px 6px; border: 1px solid #eadfd1; border-radius: 999px; background: #fbf5eb; color: #8d6840; font-size: 8px; font-weight: 700; }
 .discipline-week-dots { display: flex; align-items: center; gap: 5px; margin-top: 2px; }
 .discipline-day-dot { width: 8px; height: 8px; border-radius: 50%; background: #edf0ec; }
 .discipline-day-dot.planned { border: 1px solid #b9c9b9; background: #fff; }
@@ -887,6 +915,18 @@ a { color: inherit; text-decoration: none; }
 }
 @media (max-width: 680px) {
   .discipline-page { gap: 17px; }
+  .discipline-heatmap .discipline-chart-heading { flex-direction: column; gap: 7px; margin-bottom: 13px; }
+  .discipline-heatmap-range { padding: 4px 6px; font-size: 7px; }
+  .discipline-heatmap-wrap { gap: 0; }
+  .discipline-heatmap-weekdays { display: none; }
+  .discipline-heatmap-months { display: none; }
+  .discipline-heatmap-plot { flex: 1 1 auto; min-width: 0; }
+  .discipline-heatmap-months { height: 13px; font-size: 7px; }
+  .discipline-heatmap-grid { aspect-ratio: auto; grid-auto-flow: row; grid-template-columns: repeat(31, minmax(0, 1fr)); grid-template-rows: none; }
+  .discipline-heatmap-day { aspect-ratio: 1; }
+  .discipline-heatmap-legend { margin-top: 9px; }
+  .my-day-edit-discipline { width: 28px; min-height: 28px; padding: 0; }
+  .my-day-edit-discipline span { display: none; }
   .discipline-welcome { gap: 13px; }
   .discipline-hero { gap: 16px; padding: 17px; }
   .discipline-hero h2 { font-size: 17px; }
@@ -965,6 +1005,9 @@ a { color: inherit; text-decoration: none; }
 .my-day-item-copy > span { overflow: hidden; width: 100%; color: #969e97; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .my-day-item-copy:hover strong { color: #376d57; }
 .my-day-item.item-complete .my-day-item-copy strong { color: #929a93; text-decoration: line-through; }
+.my-day-edit-discipline { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; padding: 0 9px; border: 1px solid #dfe9df; border-radius: 7px; background: #f5f9f4; color: #52775b; font-size: 9px; font-weight: 650; cursor: pointer; transition: background .15s, border-color .15s, color .15s, transform .15s; }
+.my-day-edit-discipline:hover { transform: translateY(-1px); border-color: #b8cfb9; background: #eaf3e9; color: #345f3d; }
+.my-day-edit-discipline:focus-visible { outline: 2px solid #6f9c74; outline-offset: 2px; }
 .my-day-time { min-width: 47px; padding: 5px 6px; border-radius: 6px; background: #f3f4f8; color: #687694; text-align: center; font-size: 8px; font-weight: 600; }
 .my-day-status { flex: 0 0 auto; padding: 4px 6px; border-radius: 999px; font-size: 7px; font-weight: 600; }
 .overdue-status { background: #fff0ee; color: #a74d45; }
@@ -1222,6 +1265,7 @@ a { color: inherit; text-decoration: none; }
 .sp-calendar-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .sp-calendar-legend i { width: 10px; height: 10px; border-radius: 3px; background: #dcebdc; }
 .sp-calendar-legend .sp-legend-session { border-left: 3px solid #568467; background: #edf4ee; }
+.sp-calendar-legend .sp-legend-discipline { border-left: 3px solid #8a67a8; background: #f2ecf7; }
 .sp-calendar-legend .sp-legend-availability { background: #e7f2e7; }
 .sp-week-calendar-scroll { max-height: min(76vh, 960px); }
 .sp-week-calendar { --time-rail: 62px; --day-width: 144px; --hour-height: 48px; --schedule-hours: 24; }
@@ -1235,6 +1279,16 @@ a { color: inherit; text-decoration: none; }
 .sp-availability-band { position: absolute; z-index: 0; right: 3px; left: 3px; overflow: hidden; border-left: 2px solid #8bb28d; border-radius: 3px; background: #e7f2e766; color: #58765b; pointer-events: none; }
 .sp-availability-band span { display: block; overflow: hidden; padding: 3px 5px; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .week-agenda-task.sp-week-event { z-index: 1; padding: 1px 5px; border-color: #d9e5d9; border-left-width: 3px; border-radius: 4px; background: #edf4ee; color: #344b38; box-shadow: none; }
+.week-agenda-task.sp-week-event.discipline-calendar-event { border-color: #e1d8eb; border-left-color: #8a67a8; background: #f5f0f8; color: #4c3a5b; }
+.week-agenda-task.sp-week-event.discipline-calendar-event .week-agenda-task-title { color: #4c3a5b; }
+.week-agenda-task.sp-week-event.discipline-calendar-event .sp-week-event-detail { color: #766581; }
+.week-agenda-task.sp-week-event.discipline-calendar-event:hover:not(:disabled) { border-color: #cbb9dc; background: #eee6f4; }
+.week-agenda-task.sp-week-event.discipline-calendar-event:disabled { opacity: .8; cursor: default; }
+.week-agenda-task.sp-week-event.discipline-calendar-event.done { border-color: #e1e6e1; border-left-color: #8a938c !important; background: #f5f7f5; color: #536057; }
+.week-agenda-task.sp-week-event.discipline-calendar-event.done .week-agenda-task-title { color: #536057; }
+.week-agenda-task.sp-week-event.discipline-timed-event { z-index: 2; overflow: hidden; min-height: 25px; padding: 3px 5px; }
+.discipline-calendar-check { flex: 0 0 auto; padding: 2px 4px; border-radius: 4px; background: #e8dff0; color: #624c73; font-size: 7px; font-weight: 700; text-decoration: none; }
+.week-day-header small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .week-agenda-task.sp-week-event .week-agenda-task-title { color: #344b38; }
 .week-agenda-task.sp-week-event .week-agenda-task-description, .week-agenda-task.sp-week-event .week-agenda-time { color: #5b6d5e; }
 .week-agenda-task.sp-week-event.done { border: 1px solid #e1e6e1; border-left: 3px solid #8a938c !important; background: #f5f7f5; color: #536057; text-decoration: none; }

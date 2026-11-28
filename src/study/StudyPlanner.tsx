@@ -397,8 +397,26 @@ import {
 } from './scheduling'
 import type { AvailableStudySlot } from './scheduling'
 import type { QueuedStudySession, RecallRating, StudyAvailability, StudyPreferences, StudyReview, StudySession, StudySubject, StudyTopic } from './types'
+import type { DisciplineHabit, DisciplineLog } from '../types'
 
-type Props = { client: SupabaseClient; userId: string; initialScreen?: Screen }
+type DisciplineSchedule = {
+  habit_id: string
+  effective_from: string
+  days_of_week: number[]
+  frequency_type: 'weekdays' | 'weekly'
+  weekly_target: number | null
+}
+type DisciplineVacation = { habit_id: string; start_date: string; end_date: string }
+type Props = {
+  client: SupabaseClient
+  userId: string
+  initialScreen?: Screen
+  disciplineHabits?: DisciplineHabit[]
+  disciplineLogs?: DisciplineLog[]
+  disciplineSchedules?: DisciplineSchedule[]
+  disciplineVacations?: DisciplineVacation[]
+  onToggleDiscipline?: (habit: DisciplineHabit, date: string) => void
+}
 type Screen = 'today' | 'upcoming' | 'skipped' | 'archived' | 'planner' | 'calendar' | 'insights' | 'weekly'
 type TopicDraft = Omit<StudyTopic, 'id' | 'user_id' | 'legacy_reminder_id' | 'created_at' | 'updated_at' | 'last_reviewed_at' | 'review_count' | 'lapse_count' | 'interval_days' | 'stability' | 'difficulty' | 'recall_probability' | 'fsrs_state' | 'graduated_at' | 'archived_at'>
 type SubjectDraft = Omit<StudySubject, 'id' | 'user_id' | 'created_at' | 'archived_at'>
@@ -785,7 +803,16 @@ export function MyDayStudyQueue({ client, userId, todayKey, onCountChange, onOpe
   </>
 }
 
-export function StudyPlanner({ client, userId, initialScreen = 'today' }: Props) {
+export function StudyPlanner({
+  client,
+  userId,
+  initialScreen = 'today',
+  disciplineHabits = [],
+  disciplineLogs = [],
+  disciplineSchedules = [],
+  disciplineVacations = [],
+  onToggleDiscipline,
+}: Props) {
   const [subjects, setSubjects] = useState<StudySubject[]>([])
   const [topics, setTopics] = useState<StudyTopic[]>([])
   const [sessions, setSessions] = useState<StudySession[]>([])
@@ -1758,28 +1785,70 @@ export function StudyPlanner({ client, userId, initialScreen = 'today' }: Props)
   const canNextCalendarWeek = dateOffset(calendarWeekStart, 13) <= throughDate
   const calendarAgenda = calendarDays.map((date) => {
     const daySessions = sessions.filter((session) => session.scheduled_date === date && session.status !== 'skipped')
+    const weekday = dateFromKey(date).getDay()
+    const weekStart = dateOffset(date, -weekday)
+    const disciplineItems = disciplineHabits
+      .filter((habit) => habit.active && !habit.archived_at && date >= localDateKey(new Date(habit.created_at)))
+      .flatMap((habit) => {
+        const schedule = disciplineSchedules
+          .filter((item) => item.habit_id === habit.id && item.effective_from <= date)
+          .sort((a, b) => b.effective_from.localeCompare(a.effective_from))[0]
+        const frequency = schedule?.frequency_type ?? habit.frequency_type ?? 'weekdays'
+        if (frequency !== 'weekly' && !(schedule?.days_of_week ?? habit.days_of_week).includes(weekday)) return []
+        if (disciplineVacations.some((vacation) =>
+          vacation.habit_id === habit.id && date >= vacation.start_date && date <= vacation.end_date)) return []
+        const dateLog = disciplineLogs.find((log) => log.habit_id === habit.id && (log.local_date ?? log.completed_on) === date)
+        const weeklyDone = disciplineLogs.filter((log) => {
+          const localDate = log.local_date ?? log.completed_on
+          return log.habit_id === habit.id && localDate >= weekStart && localDate <= dateOffset(weekStart, 6)
+        }).length
+        return [{
+          habit,
+          frequency,
+          completed: Boolean(dateLog),
+          weeklyDone,
+          weeklyTarget: schedule?.weekly_target ?? habit.weekly_target ?? 0,
+          canCheckIn: date <= todayKey && (date >= dateOffset(todayKey, -3) || Boolean(dateLog)),
+        }]
+      })
     const items = daySessions.map((session) => {
       const topic = topics.find((item) => item.id === session.topic_id)
       return { session, topic, subject: topic && subjectFor(topic) }
     })
-    const laneEnds: number[] = []
-    const timedItems = items
+    const timedAgenda = [
+      ...items
       .filter((item) => item.session.scheduled_time)
-      .map((item) => ({ ...item, start: getMinutes(item.session.scheduled_time) ?? 0 }))
-      .sort((a, b) => a.start - b.start)
-      .map((item) => {
-        const availableLane = laneEnds.findIndex((laneEnd) => laneEnd <= item.start)
-        const lane = availableLane < 0 ? laneEnds.length : availableLane
-        laneEnds[lane] = Math.min(1440, item.start + item.session.duration_minutes)
-        return { ...item, lane }
-      })
+      .map((item) => ({
+        kind: 'study' as const,
+        item,
+        start: getMinutes(item.session.scheduled_time) ?? 0,
+        duration: item.session.duration_minutes,
+      })),
+      ...disciplineItems
+        .filter((item) => item.habit.cue_time)
+        .map((item) => ({
+          kind: 'discipline' as const,
+          item,
+          start: getMinutes(item.habit.cue_time) ?? 0,
+          duration: item.habit.estimated_minutes ?? 15,
+        })),
+    ].sort((a, b) => a.start - b.start)
+    const laneEnds: number[] = []
+    const positionedItems = timedAgenda.map((item) => {
+      const availableLane = laneEnds.findIndex((laneEnd) => laneEnd <= item.start)
+      const lane = availableLane < 0 ? laneEnds.length : availableLane
+      laneEnds[lane] = Math.min(1440, item.start + item.duration)
+      return { ...item, lane }
+    })
     const laneCount = Math.max(1, laneEnds.length)
     return {
       date,
       day: dateFromKey(date).getDay(),
       items,
+      allDayDisciplineItems: disciplineItems.filter((item) => !item.habit.cue_time),
       allDayItems: items.filter((item) => !item.session.scheduled_time),
-      timedItems: timedItems.map((item) => ({ ...item, laneCount })),
+      timedItems: positionedItems.filter((item) => item.kind === 'study').map((item) => ({ ...item.item, start: item.start, lane: item.lane, laneCount })),
+      timedDisciplineItems: positionedItems.filter((item) => item.kind === 'discipline').map((item) => ({ ...item.item, start: item.start, duration: item.duration, lane: item.lane, laneCount })),
       availability: availability.filter((item) =>
         item.active
         && item.week_start === dateOffset(date, -dateFromKey(date).getDay())
@@ -1994,9 +2063,9 @@ export function StudyPlanner({ client, userId, initialScreen = 'today' }: Props)
     {screen === 'calendar' && <section className="sp-section sp-week-view" aria-label="Weekly study calendar">
       <header className="sp-week-toolbar">
         <div>
-          <span className="sp-eyebrow">STUDY CALENDAR · LOCAL TIME</span>
+          <span className="sp-eyebrow">YOUR WEEK · LOCAL TIME</span>
           <h2>{calendarTitle}</h2>
-          <p>Scheduled sessions and availability for this week. Add a study window from Planner to choose a free gap.</p>
+          <p>Study sessions, scheduled commitments, and your available study windows.</p>
         </div>
         <div className="sp-week-controls" aria-label="Calendar navigation">
           <button className="icon-button" aria-label="Previous week" disabled={!canPreviousCalendarWeek} onClick={() => setCalendarDate(dateOffset(calendarDate, -7))}><ArrowLeft size={16} /></button>
@@ -2006,21 +2075,24 @@ export function StudyPlanner({ client, userId, initialScreen = 'today' }: Props)
       </header>
       <div className="sp-calendar-legend" aria-label="Calendar legend">
         <span><i className="sp-legend-session" />Study session</span>
+        <span><i className="sp-legend-discipline" />Discipline commitment</span>
         <span><i className="sp-legend-availability" />Available window</span>
       </div>
       <div className="week-calendar-scroll sp-week-calendar-scroll">
         <div className="week-calendar sp-week-calendar" style={{ '--hour-height': '48px', '--schedule-hours': 24 } as CSSProperties}>
           <div className="week-calendar-header">
             <div className="week-timezone">LOCAL TIME</div>
-            {calendarAgenda.map(({ date, items }) => <div className={`week-day-header ${date === todayKey ? 'today' : ''}`} key={date}>
+            {calendarAgenda.map(({ date, items, allDayDisciplineItems, timedDisciplineItems }) => {
+              const commitmentCount = allDayDisciplineItems.length + timedDisciplineItems.length
+              return <div className={`week-day-header ${date === todayKey ? 'today' : ''}`} key={date}>
               <span>{new Intl.DateTimeFormat('en', { weekday: 'short' }).format(dateFromKey(date))}</span>
               <strong>{dateFromKey(date).getDate()}</strong>
-              <small>{items.length} {items.length === 1 ? 'session' : 'sessions'}</small>
-            </div>)}
+              <small>{items.length} sessions · {commitmentCount} habits</small>
+            </div>})}
           </div>
           <div className="week-all-day">
             <div className="week-all-day-label">anytime</div>
-            {calendarAgenda.map(({ date, allDayItems }) => <div className={`week-all-day-cell ${date === todayKey ? 'today' : ''}`} key={date}>
+            {calendarAgenda.map(({ date, allDayItems, allDayDisciplineItems }) => <div className={`week-all-day-cell ${date === todayKey ? 'today' : ''}`} key={date}>
               {allDayItems.map(({ session, topic, subject }) => {
                 const planDetail = topic?.first_step || topic?.goal
                 return <button
@@ -2039,11 +2111,26 @@ export function StudyPlanner({ client, userId, initialScreen = 'today' }: Props)
                   {planDetail && <span className="sp-week-event-detail">{planDetail}</span>}
                 </button>
               })}
+              {allDayDisciplineItems.map(({ habit, frequency, completed, weeklyDone, weeklyTarget, canCheckIn }) => <button
+                type="button"
+                key={`discipline-${habit.id}`}
+                className={`week-agenda-task discipline-calendar-event ${completed ? 'done' : ''}`}
+                style={{ borderLeftColor: habit.color ?? '#8a67a8' }}
+                title={`${habit.title} · Minimum: ${habit.minimum_action}${habit.cue_time ? ` · Cue ${habit.cue_time.slice(0, 5)}` : ''}${frequency === 'weekly' ? ` · ${weeklyDone}/${weeklyTarget} this week` : ''}`}
+                disabled={!canCheckIn || !onToggleDiscipline}
+                onClick={() => onToggleDiscipline?.(habit, date)}
+              >
+                <span className="week-agenda-task-title sp-week-event-title">
+                  <span className="sp-week-event-name">{habit.title}</span>
+                  {completed ? <span className="sp-completion-mark" aria-label="Completed"><Check size={10} /></span> : canCheckIn && <span className="discipline-calendar-check">Check in</span>}
+                </span>
+                <span className="sp-week-event-detail">{frequency === 'weekly' ? `${weeklyTarget}× weekly · ${weeklyDone}/${weeklyTarget} done` : habit.minimum_action}</span>
+              </button>)}
             </div>)}
           </div>
           <div className="week-time-grid">
             <div className="week-time-labels">{Array.from({ length: 24 }, (_, hour) => <span key={hour}>{clockLabel(hour * 60)}</span>)}</div>
-            {calendarAgenda.map(({ date, timedItems, availability: dayAvailability }) => <div className={`week-time-day ${date === todayKey ? 'today' : ''}`} key={date}>
+            {calendarAgenda.map(({ date, timedItems, timedDisciplineItems, availability: dayAvailability }) => <div className={`week-time-day ${date === todayKey ? 'today' : ''}`} key={date}>
               {dayAvailability.map((window) => {
                 const start = getMinutes(window.start_time) ?? 0
                 const end = getMinutes(window.end_time) ?? 0
@@ -2083,6 +2170,27 @@ export function StudyPlanner({ client, userId, initialScreen = 'today' }: Props)
                   {planDetail && <span className="sp-week-event-detail">{planDetail}</span>}
                 </button>
               })}
+              {timedDisciplineItems.map(({ habit, completed, start, duration, lane, laneCount, canCheckIn }) => <button
+                type="button"
+                key={`discipline-${habit.id}`}
+                className={`week-agenda-task sp-week-event discipline-calendar-event discipline-timed-event ${completed ? 'done' : ''}`}
+                style={{
+                  top: `${start / 60 * 48}px`,
+                  height: `${Math.max(25, Math.min(duration, 1440 - start) / 60 * 48)}px`,
+                  left: `calc(${lane * 100 / laneCount}% + 2px)`,
+                  width: `calc(${100 / laneCount}% - 4px)`,
+                  borderLeftColor: habit.color ?? '#8a67a8',
+                }}
+                title={`${habit.title} · Minimum: ${habit.minimum_action} · ${clockLabel(start)} · ${duration} min`}
+                disabled={!canCheckIn || !onToggleDiscipline}
+                onClick={() => onToggleDiscipline?.(habit, date)}
+              >
+                <span className="week-agenda-task-title sp-week-event-title">
+                  <span className="sp-week-event-name">{habit.title}</span>
+                  {completed ? <span className="sp-completion-mark" aria-label="Completed"><Check size={10} /></span> : canCheckIn && <span className="discipline-calendar-check">Check in</span>}
+                </span>
+                <span className="sp-week-event-detail">{clockLabel(start)} · {habit.minimum_action}</span>
+              </button>)}
             </div>)}
           </div>
         </div>
