@@ -924,6 +924,8 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
           /> : mode === 'study' ? <StudyPlanner
             client={client}
             userId={session.user.id}
+            tasks={tasks}
+            onOpenTask={(task) => { setEditing(task); setDialogOpen(true) }}
             disciplineHabits={disciplineHabits}
             disciplineLogs={disciplineLogs}
             disciplineSchedules={disciplineSchedules}
@@ -998,6 +1000,8 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
               client={client}
               userId={session.user.id}
               initialScreen="calendar"
+              tasks={tasks}
+              onOpenTask={(task) => { setEditing(task); setDialogOpen(true) }}
               disciplineHabits={disciplineHabits}
               disciplineLogs={disciplineLogs}
               disciplineSchedules={disciplineSchedules}
@@ -1041,13 +1045,15 @@ function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineH
   onEditDiscipline: (habit: DisciplineHabit) => void
   onOpenDiscipline: () => void
 }) {
-  const [studyQueueCount, setStudyQueueCount] = useState(0)
+  const [studyProgress, setStudyProgress] = useState({ total: 0, completed: 0, remaining: 0 })
+  const sortedDisciplineHabits = [...disciplineHabits].sort((a, b) =>
+    (a.cue_time ?? '99:99').localeCompare(b.cue_time ?? '99:99') || a.title.localeCompare(b.title))
   const completedTasks = taskItems.filter(({ task, subtask }) => subtask ? subtask.completed_at : task.completed_at)
   const pendingTaskItems = taskItems.filter(({ task, subtask }) => !(subtask ? subtask.completed_at : task.completed_at))
   const openTaskCount = pendingTaskItems.length
   const completedHabits = disciplineHabits.filter((habit) => disciplineLogs.some((log) => log.habit_id === habit.id))
-  const totalActions = taskItems.length + disciplineHabits.length
-  const completedActions = completedTasks.length + completedHabits.length
+  const totalActions = taskItems.length + disciplineHabits.length + studyProgress.total
+  const completedActions = completedTasks.length + completedHabits.length + studyProgress.completed
   const progress = totalActions ? Math.round(completedActions / totalActions * 100) : 0
   const circumference = 2 * Math.PI * 39
   const offset = circumference * (1 - progress / 100)
@@ -1065,7 +1071,7 @@ function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineH
     </div>
     <section className="my-day-overview">
       <div className="my-day-progress-visual">
-        <svg viewBox="0 0 100 100" role="img" aria-label={`${progress}% of today's tasks and commitments complete`}>
+        <svg viewBox="0 0 100 100" role="img" aria-label={`${progress}% of today's tasks, study sessions, and commitments complete`}>
           <defs><linearGradient id="my-day-progress-gradient" x1="0" x2="1" y1="0" y2="1"><stop offset="0%" stopColor="#8fb493" /><stop offset="100%" stopColor="#477650" /></linearGradient></defs>
           <circle cx="50" cy="50" r="39" className="my-day-ring-track" />
           <circle cx="50" cy="50" r="39" className="my-day-ring-progress" strokeDasharray={circumference} strokeDashoffset={offset} />
@@ -1075,16 +1081,17 @@ function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineH
       <div className="my-day-overview-copy">
         <span className="my-day-overview-eyebrow">{totalActions === 0 ? 'FRESH PAGE' : completedActions === totalActions ? 'YOU SHOWED UP' : `${totalActions - completedActions} SMALL ${totalActions - completedActions === 1 ? 'STEP' : 'STEPS'} LEFT`}</span>
         <h2>{totalActions === 0 ? 'A little room to choose what matters.' : completedActions === totalActions ? 'You kept your promises today.' : 'Progress, not pressure.'}</h2>
-        <p>{totalActions === 0 ? 'Your schedule is clear. Add a task or commitment when you’re ready.' : `${completedActions} of ${totalActions} tasks and discipline commitments complete.`}</p>
+        <p>{totalActions === 0 ? 'Your schedule is clear. Add a task, study session, or commitment when you’re ready.' : `${completedActions} of ${totalActions} tasks, study sessions, and discipline commitments complete.`}</p>
         <div className="my-day-category-stats">
           <div><span className="my-day-dot task-dot" /><strong>{openTaskCount}</strong><span>tasks left</span></div>
-          <div><span className="my-day-dot study-dot" /><strong>{studyQueueCount}</strong><span>{studyQueueCount === 1 ? 'study session' : 'study sessions'}</span></div>
+          <div><span className="my-day-dot study-dot" /><strong>{studyProgress.remaining}</strong><span>{studyProgress.remaining === 1 ? 'study session' : 'study sessions'} left</span></div>
           <div><span className="my-day-dot discipline-dot" /><strong>{disciplineHabits.length - completedHabits.length}</strong><span>commitments left</span></div>
           {overdueCount > 0 && <span className="my-day-overdue">{overdueCount} overdue</span>}
         </div>
       </div>
       <div className="my-day-progress-bars" aria-label="Progress by area">
         <div><span><i className="task-dot" /> Tasks</span><strong>{completedTasks.length}/{taskItems.length}</strong><div><i style={{ width: `${taskItems.length ? completedTasks.length / taskItems.length * 100 : 0}%` }} /></div></div>
+        <div><span><i className="study-dot" /> Study plan</span><strong>{studyProgress.completed}/{studyProgress.total}</strong><div><i style={{ width: `${studyProgress.total ? studyProgress.completed / studyProgress.total * 100 : 0}%` }} /></div></div>
         <div><span><i className="discipline-dot" /> Discipline</span><strong>{completedHabits.length}/{disciplineHabits.length}</strong><div><i style={{ width: `${disciplineHabits.length ? completedHabits.length / disciplineHabits.length * 100 : 0}%` }} /></div></div>
       </div>
     </section>
@@ -1122,12 +1129,12 @@ function MyDayDashboard({ client, userId, date, todayKey, taskItems, disciplineH
         <button className="my-day-view-all" onClick={onOpenTasks}>Open all tasks <ArrowRight size={13} /></button>
       </section>
       <section className="my-day-section my-day-study">
-        <div className="my-day-section-heading"><div><span className="my-day-section-icon study-icon"><BookOpen size={16} /></span><div><h2>Study plan</h2><p>Overdue first, then due now and later today.</p></div><span className="my-day-section-count study-count">{studyQueueCount}</span></div></div>
-        <MyDayStudyQueue client={client} userId={userId} todayKey={todayKey} onCountChange={setStudyQueueCount} onOpenStudy={onOpenStudy} />
+        <div className="my-day-section-heading"><div><span className="my-day-section-icon study-icon"><BookOpen size={16} /></span><div><h2>Study plan</h2><p>Overdue first, then due now and later today.</p></div><span className="my-day-section-count study-count">{studyProgress.remaining}</span></div></div>
+        <MyDayStudyQueue client={client} userId={userId} todayKey={todayKey} onProgressChange={setStudyProgress} onOpenStudy={onOpenStudy} />
       </section>
       <section className="my-day-section my-day-discipline">
         <div className="my-day-section-heading"><div><span className="my-day-section-icon discipline-icon"><ShieldCheck size={16} /></span><div><h2>Discipline</h2><p>Small promises on your schedule</p></div><span className="my-day-section-count discipline-count">{disciplineHabits.filter((habit) => !disciplineLogs.some((log) => log.habit_id === habit.id)).length}</span></div><button onClick={onAddDiscipline}><Plus size={15} /> Add</button></div>
-        {disciplineHabits.length ? <div className="my-day-item-list">{disciplineHabits.map((habit) => {
+        {sortedDisciplineHabits.length ? <div className="my-day-item-list">{sortedDisciplineHabits.map((habit) => {
           const done = disciplineLogs.some((log) => log.habit_id === habit.id)
           return <article className={`my-day-item ${done ? 'item-complete' : ''}`} key={habit.id}>
             <button className={`my-day-check ${done ? 'checked' : ''}`} aria-label={done ? `Undo ${habit.title}` : `Complete ${habit.title}`} disabled={busyDisciplineId === habit.id} onClick={() => onToggleDiscipline(habit)}>{done && <Check size={13} />}</button>

@@ -397,7 +397,7 @@ import {
 } from './scheduling'
 import type { AvailableStudySlot } from './scheduling'
 import type { QueuedStudySession, RecallRating, StudyAvailability, StudyPreferences, StudyReview, StudySession, StudySubject, StudyTopic } from './types'
-import type { DisciplineHabit, DisciplineLog } from '../types'
+import type { DisciplineHabit, DisciplineLog, Task } from '../types'
 
 type DisciplineSchedule = {
   habit_id: string
@@ -411,6 +411,8 @@ type Props = {
   client: SupabaseClient
   userId: string
   initialScreen?: Screen
+  tasks?: Task[]
+  onOpenTask?: (task: Task) => void
   disciplineHabits?: DisciplineHabit[]
   disciplineLogs?: DisciplineLog[]
   disciplineSchedules?: DisciplineSchedule[]
@@ -472,14 +474,15 @@ function defaultPreferences(userId: string): StudyPreferences {
   }
 }
 
-export function MyDayStudyQueue({ client, userId, todayKey, onCountChange, onOpenStudy }: {
+export function MyDayStudyQueue({ client, userId, todayKey, onProgressChange, onOpenStudy }: {
   client: SupabaseClient
   userId: string
   todayKey: string
-  onCountChange: (count: number) => void
+  onProgressChange: (progress: { total: number; completed: number; remaining: number }) => void
   onOpenStudy: () => void
 }) {
   const [items, setItems] = useState<QueuedStudySession[]>([])
+  const [completedCount, setCompletedCount] = useState(0)
   const [topics, setTopics] = useState<StudyTopic[]>([])
   const [subjects, setSubjects] = useState<StudySubject[]>([])
   const [loading, setLoading] = useState(true)
@@ -504,7 +507,9 @@ export function MyDayStudyQueue({ client, userId, todayKey, onCountChange, onOpe
     async function loadQueue() {
       setLoading(true)
       setError('')
-      onCountChange(0)
+      setItems([])
+      setCompletedCount(0)
+      onProgressChange({ total: 0, completed: 0, remaining: 0 })
       const [subjectsResult, topicsResult, preferencesResult] = await Promise.all([
         client.from('study_subjects').select('*').eq('user_id', userId).is('archived_at', null).order('name'),
         client.from('study_topics').select('*').eq('user_id', userId).order('created_at', { ascending: false }),
@@ -564,20 +569,19 @@ export function MyDayStudyQueue({ client, userId, todayKey, onCountChange, onOpe
         setLeadMinutes(currentLeadMinutes)
         setSubjects(subjects)
         setTopics(topics)
-        setItems(buildTodayQueue(
-          (sessionsResult.data ?? []) as StudySession[],
-          topics,
-          subjects,
-          now,
-          currentLeadMinutes,
-        ))
+        const studySessions = (sessionsResult.data ?? []) as StudySession[]
+        setCompletedCount(studySessions.filter((session) =>
+          session.status === 'completed'
+          && session.ended_at
+          && localDateKey(new Date(session.ended_at)) === todayKey).length)
+        setItems(buildTodayQueue(studySessions, topics, subjects, now, currentLeadMinutes))
         setLoading(false)
       }
     }
 
     void loadQueue()
     return () => { cancelled = true }
-  }, [client, userId, todayKey, onCountChange])
+  }, [client, userId, todayKey, onProgressChange])
 
   const queue = useMemo(() => items.map((item) => ({
     ...item,
@@ -587,7 +591,11 @@ export function MyDayStudyQueue({ client, userId, todayKey, onCountChange, onOpe
     return order[a.bucket] - order[b.bucket] || a.scheduledAt.getTime() - b.scheduledAt.getTime()
   }), [items, now, leadMinutes])
 
-  useEffect(() => onCountChange(queue.length), [queue.length, onCountChange])
+  useEffect(() => onProgressChange({
+    total: queue.length + completedCount,
+    completed: completedCount,
+    remaining: queue.length,
+  }), [queue.length, completedCount, onProgressChange])
 
   useEffect(() => {
     let active = true
@@ -695,6 +703,7 @@ export function MyDayStudyQueue({ client, userId, todayKey, onCountChange, onOpe
     const localReview: StudyReview = { ...reviewPayload, id: `offline:${closeout.session.id}` }
     const finishLocally = (savedOffline: boolean) => {
       setItems((current) => current.filter((entry) => entry.session.id !== closeout.session.id))
+      setCompletedCount((current) => current + 1)
       setTopics((current) => current.map((entry) => entry.id === updatedTopic.id ? updatedTopic : entry))
       setCloseout(null)
       setBusy(false)
@@ -807,6 +816,8 @@ export function StudyPlanner({
   client,
   userId,
   initialScreen = 'today',
+  tasks = [],
+  onOpenTask,
   disciplineHabits = [],
   disciplineLogs = [],
   disciplineSchedules = [],
@@ -1785,6 +1796,14 @@ export function StudyPlanner({
   const canNextCalendarWeek = dateOffset(calendarWeekStart, 13) <= throughDate
   const calendarAgenda = calendarDays.map((date) => {
     const daySessions = sessions.filter((session) => session.scheduled_date === date && session.status !== 'skipped')
+    const dayTasks = tasks.flatMap((task) => [
+      ...(task.due_at && localDateKey(new Date(task.due_at)) === date
+        ? [{ task, subtask: null, dueAt: task.due_at }]
+        : []),
+      ...task.subtasks
+        .filter((subtask) => subtask.due_at && localDateKey(new Date(subtask.due_at)) === date)
+        .map((subtask) => ({ task, subtask, dueAt: subtask.due_at! })),
+    ])
     const weekday = dateFromKey(date).getDay()
     const weekStart = dateOffset(date, -weekday)
     const disciplineItems = disciplineHabits
@@ -1816,6 +1835,20 @@ export function StudyPlanner({
       return { session, topic, subject: topic && subjectFor(topic) }
     })
     const timedAgenda = [
+      ...dayTasks
+        .filter(({ dueAt }) => {
+          const due = new Date(dueAt)
+          return due.getHours() !== 0 || due.getMinutes() !== 0
+        })
+        .map((item) => {
+          const due = new Date(item.dueAt)
+          return {
+            kind: 'task' as const,
+            item,
+            start: due.getHours() * 60 + due.getMinutes(),
+            duration: 30,
+          }
+        }),
       ...items
       .filter((item) => item.session.scheduled_time)
       .map((item) => ({
@@ -1845,8 +1878,13 @@ export function StudyPlanner({
       date,
       day: dateFromKey(date).getDay(),
       items,
+      allDayTasks: dayTasks.filter(({ dueAt }) => {
+        const due = new Date(dueAt)
+        return due.getHours() === 0 && due.getMinutes() === 0
+      }),
       allDayDisciplineItems: disciplineItems.filter((item) => !item.habit.cue_time),
       allDayItems: items.filter((item) => !item.session.scheduled_time),
+      timedTasks: positionedItems.filter((item) => item.kind === 'task').map((item) => ({ ...item.item, start: item.start, lane: item.lane, laneCount })),
       timedItems: positionedItems.filter((item) => item.kind === 'study').map((item) => ({ ...item.item, start: item.start, lane: item.lane, laneCount })),
       timedDisciplineItems: positionedItems.filter((item) => item.kind === 'discipline').map((item) => ({ ...item.item, start: item.start, duration: item.duration, lane: item.lane, laneCount })),
       availability: availability.filter((item) =>
@@ -2082,17 +2120,34 @@ export function StudyPlanner({
         <div className="week-calendar sp-week-calendar" style={{ '--hour-height': '48px', '--schedule-hours': 24 } as CSSProperties}>
           <div className="week-calendar-header">
             <div className="week-timezone">LOCAL TIME</div>
-            {calendarAgenda.map(({ date, items, allDayDisciplineItems, timedDisciplineItems }) => {
+            {calendarAgenda.map(({ date, items, allDayTasks, allDayDisciplineItems, timedTasks, timedDisciplineItems }) => {
               const commitmentCount = allDayDisciplineItems.length + timedDisciplineItems.length
+              const taskCount = allDayTasks.length + timedTasks.length
               return <div className={`week-day-header ${date === todayKey ? 'today' : ''}`} key={date}>
               <span>{new Intl.DateTimeFormat('en', { weekday: 'short' }).format(dateFromKey(date))}</span>
               <strong>{dateFromKey(date).getDate()}</strong>
-              <small>{items.length} sessions · {commitmentCount} habits</small>
+              <small>{taskCount} tasks · {items.length} sessions · {commitmentCount} habits</small>
             </div>})}
           </div>
           <div className="week-all-day">
             <div className="week-all-day-label">anytime</div>
-            {calendarAgenda.map(({ date, allDayItems, allDayDisciplineItems }) => <div className={`week-all-day-cell ${date === todayKey ? 'today' : ''}`} key={date}>
+            {calendarAgenda.map(({ date, allDayTasks, allDayItems, allDayDisciplineItems }) => <div className={`week-all-day-cell ${date === todayKey ? 'today' : ''}`} key={date}>
+              {allDayTasks.map(({ task, subtask, dueAt }) => {
+                const title = subtask?.title ?? task.title
+                const completed = Boolean(subtask ? subtask.completed_at : task.completed_at)
+                return <button
+                  type="button"
+                  key={subtask?.id ?? task.id}
+                  className={`week-agenda-task sp-week-event task-calendar-event task-${task.priority} ${completed ? 'done' : ''}`}
+                  title={`${title}${subtask ? ` · Subtask of ${task.title}` : ''} · Due ${new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(dueAt))}`}
+                  onClick={() => onOpenTask?.(task)}
+                >
+                  <span className="week-agenda-task-title sp-week-event-title">
+                    <span className="sp-week-event-name">{title}</span>
+                    {completed && <span className="sp-completion-mark" aria-label="Completed"><Check size={10} /></span>}
+                  </span>
+                </button>
+              })}
               {allDayItems.map(({ session, topic, subject }) => {
                 const planDetail = topic?.first_step || topic?.goal
                 return <button
@@ -2130,7 +2185,7 @@ export function StudyPlanner({
           </div>
           <div className="week-time-grid">
             <div className="week-time-labels">{Array.from({ length: 24 }, (_, hour) => <span key={hour}>{clockLabel(hour * 60)}</span>)}</div>
-            {calendarAgenda.map(({ date, timedItems, timedDisciplineItems, availability: dayAvailability }) => <div className={`week-time-day ${date === todayKey ? 'today' : ''}`} key={date}>
+            {calendarAgenda.map(({ date, timedTasks, timedItems, timedDisciplineItems, availability: dayAvailability }) => <div className={`week-time-day ${date === todayKey ? 'today' : ''}`} key={date}>
               {dayAvailability.map((window) => {
                 const start = getMinutes(window.start_time) ?? 0
                 const end = getMinutes(window.end_time) ?? 0
@@ -2142,6 +2197,30 @@ export function StudyPlanner({
                 >
                   <span>{window.label}</span>
                 </div>
+              })}
+              {timedTasks.map(({ task, subtask, dueAt, start, lane, laneCount }) => {
+                const title = subtask?.title ?? task.title
+                const completed = Boolean(subtask ? subtask.completed_at : task.completed_at)
+                return <button
+                  type="button"
+                  key={subtask?.id ?? task.id}
+                  className={`week-agenda-task sp-week-event task-calendar-event task-${task.priority} ${completed ? 'done' : ''} ${laneCount > 1 ? 'is-overlapped' : ''}`}
+                  style={{
+                    top: `${start / 60 * 48}px`,
+                    height: `${Math.max(28, 30 / 60 * 48)}px`,
+                    left: `calc(${lane * 100 / laneCount}% + 2px)`,
+                    width: `calc(${100 / laneCount}% - 4px)`,
+                  }}
+                  title={`${title}${subtask ? ` · Subtask of ${task.title}` : ''} · Due ${new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(dueAt))} at ${clockLabel(start)}`}
+                  onClick={() => onOpenTask?.(task)}
+                >
+                  <span className="week-agenda-task-title sp-week-event-title">
+                    <span className="sp-week-event-name">{title}</span>
+                    <span className="sp-week-event-time">{clockLabel(start)}</span>
+                    {completed && <span className="sp-completion-mark" aria-label="Completed"><Check size={10} /></span>}
+                  </span>
+                  {subtask && <span className="sp-week-event-detail">Subtask · {task.title}</span>}
+                </button>
               })}
               {timedItems.map(({ session, topic, subject, start, lane, laneCount }) => {
                 const duration = Math.min(session.duration_minutes, 1440 - start)

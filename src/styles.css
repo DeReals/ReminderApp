@@ -1274,11 +1274,19 @@ a { color: inherit; text-decoration: none; }
 .sp-week-calendar .week-day-header small { font-size: 8px; }
 .sp-week-calendar .week-all-day { top: 66px; }
 .sp-week-calendar .week-all-day-cell { min-height: 46px; }
+.sp-week-calendar .week-all-day-cell > .week-agenda-task { min-width: 0; flex: 1 1 100%; }
 .sp-week-calendar .week-time-labels { grid-template-rows: repeat(24, var(--hour-height)); }
 .sp-week-calendar .week-time-day { height: calc(24 * var(--hour-height)); cursor: default; }
 .sp-availability-band { position: absolute; z-index: 0; right: 3px; left: 3px; overflow: hidden; border-left: 2px solid #8bb28d; border-radius: 3px; background: #e7f2e766; color: #58765b; pointer-events: none; }
 .sp-availability-band span { display: block; overflow: hidden; padding: 3px 5px; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .week-agenda-task.sp-week-event { z-index: 1; padding: 1px 5px; border-color: #d9e5d9; border-left-width: 3px; border-radius: 4px; background: #edf4ee; color: #344b38; box-shadow: none; }
+.week-agenda-task.sp-week-event.task-calendar-event { border-color: #eadfc9; border-left-color: #b38a4d; background: #fbf5e9; color: #5d4b31; }
+.week-agenda-task.sp-week-event.task-calendar-event.task-high { border-left-color: #c36b60; background: #fbefed; color: #75423d; }
+.week-agenda-task.sp-week-event.task-calendar-event.task-medium { border-left-color: #c99d4e; background: #faf4e9; color: #705a32; }
+.week-agenda-task.sp-week-event.task-calendar-event.task-low { border-left-color: #779b7d; background: #edf4ee; color: #405d45; }
+.week-agenda-task.sp-week-event.task-calendar-event.done { border-color: #e1e6e1; border-left-color: #8a938c !important; background: #f5f7f5; color: #536057; }
+.week-agenda-task.sp-week-event.task-calendar-event.done .sp-week-event-name { color: #536057; text-decoration: line-through; }
+.week-agenda-task.sp-week-event.task-calendar-event .sp-week-event-name { color: inherit; }
 .week-agenda-task.sp-week-event.discipline-calendar-event { border-color: #e1d8eb; border-left-color: #8a67a8; background: #f5f0f8; color: #4c3a5b; }
 .week-agenda-task.sp-week-event.discipline-calendar-event .week-agenda-task-title { color: #4c3a5b; }
 .week-agenda-task.sp-week-event.discipline-calendar-event .sp-week-event-detail { color: #766581; }
@@ -1287,6 +1295,7 @@ a { color: inherit; text-decoration: none; }
 .week-agenda-task.sp-week-event.discipline-calendar-event.done { border-color: #e1e6e1; border-left-color: #8a938c !important; background: #f5f7f5; color: #536057; }
 .week-agenda-task.sp-week-event.discipline-calendar-event.done .week-agenda-task-title { color: #536057; }
 .week-agenda-task.sp-week-event.discipline-timed-event { z-index: 2; overflow: hidden; min-height: 25px; padding: 3px 5px; }
+.week-agenda-task.sp-week-event.task-calendar-event { overflow: hidden; min-height: 25px; padding: 3px 5px; }
 .discipline-calendar-check { flex: 0 0 auto; padding: 2px 4px; border-radius: 4px; background: #e8dff0; color: #624c73; font-size: 7px; font-weight: 700; text-decoration: none; }
 .week-day-header small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .week-agenda-task.sp-week-event .week-agenda-task-title { color: #344b38; }
