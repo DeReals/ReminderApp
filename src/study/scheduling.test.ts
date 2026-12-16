@@ -4,6 +4,8 @@ import {
   dateFromKey,
   findFreeSlots,
   generateStudyOccurrences,
+  getMyDayStudySessions,
+  layoutTimedItems,
   listAvailableStudySlots,
   localDateKey,
   nextLocalDate,
@@ -111,6 +113,52 @@ describe('study queue scheduling', () => {
 
     expect(queue).toHaveLength(1)
     expect(queue[0]?.bucket).toBe('due')
+  })
+
+  it('shows recurring sessions on their scheduled day but not after they are missed', () => {
+    const topics = [
+      topic('one-off'),
+      topic('weekly', { repeat_weekdays: [0] }),
+      topic('spaced', { spaced_repetition: true }),
+    ]
+    const sessions = [
+      session('one-off-overdue', 'one-off', '2026-04-04', '09:00'),
+      session('weekly-today', 'weekly', '2026-04-05', '09:00'),
+      session('weekly-missed', 'weekly', '2026-04-04', '09:00'),
+      session('spaced-today', 'spaced', '2026-04-05', '09:00'),
+      session('spaced-missed', 'spaced', '2026-04-04', '09:00'),
+    ]
+
+    expect(getMyDayStudySessions(sessions, topics, '2026-04-05').map((entry) => entry.id))
+      .toEqual(['one-off-overdue', 'weekly-today', 'spaced-today'])
+  })
+
+  it('keeps subjectless plans in the study queue', () => {
+    const independentTopic = topic('independent', { subject_id: null })
+    const queue = buildTodayQueue(
+      [session('independent-session', independentTopic.id, '2026-04-05', '09:00')],
+      [independentTopic],
+      [],
+      new Date(2026, 3, 5, 8, 0),
+    )
+
+    expect(queue).toHaveLength(1)
+    expect(queue[0]?.subject).toBeNull()
+  })
+
+  it('prevents visual overlap and restores full width between separate event clusters', () => {
+    const layout = layoutTimedItems([
+      { id: 'first', start: 9 * 60, duration: 15 },
+      { id: 'second', start: 9 * 60 + 15, duration: 15 },
+      { id: 'later', start: 11 * 60, duration: 30 },
+    ])
+
+    expect(layout.map(({ id, lane, laneCount, displayDuration }) => ({ id, lane, laneCount, displayDuration }))).toEqual([
+      { id: 'first', lane: 0, laneCount: 2, displayDuration: 35 },
+      { id: 'second', lane: 1, laneCount: 2, displayDuration: 35 },
+      { id: 'later', lane: 0, laneCount: 1, displayDuration: 35 },
+    ])
+    expect(layout[0]?.laneSpan).toBe(1)
   })
 
   it('advances calendar dates across month-end and leap day', () => {

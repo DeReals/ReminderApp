@@ -11,7 +11,7 @@ type FeedSession = {
   scheduled_time: string | null
   duration_minutes: number
   reason: 'study' | 'review' | 'both'
-  topic: { title: string; anytime_today: boolean; subject: { name: string } }
+  topic: { title: string; anytime_today: boolean; subject: { name: string } | null }
 }
 
 function escapeIcs(value: string) {
@@ -100,7 +100,7 @@ Deno.serve(async (request) => {
   const [preferencesResult, sessionsResult] = await Promise.all([
     admin.from('study_preferences').select('time_zone').eq('user_id', feed.user_id).maybeSingle(),
     admin.from('study_sessions')
-      .select('id,scheduled_date,scheduled_time,duration_minutes,reason,topic:study_topics!inner(title,anytime_today,subject:study_subjects!inner(name))')
+      .select('id,scheduled_date,scheduled_time,duration_minutes,reason,topic:study_topics!inner(title,anytime_today,subject:study_subjects(name))')
       .eq('user_id', feed.user_id)
       .in('status', ['planned', 'started', 'snoozed'])
       .gte('scheduled_date', new Date(Date.now() - 86_400_000).toISOString().slice(0, 10))
@@ -127,7 +127,7 @@ Deno.serve(async (request) => {
     lines.push(...eventLines({
       uid: session.id,
       title: session.topic.title,
-      description: `${session.topic.subject.name} · ${session.duration_minutes} minutes`,
+      description: `${session.topic.subject?.name ?? 'Independent plan'} · ${session.duration_minutes} minutes`,
       date: session.scheduled_date,
       time: session.scheduled_time && !session.topic.anytime_today ? session.scheduled_time : null,
       duration: session.duration_minutes,

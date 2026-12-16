@@ -32,6 +32,63 @@ export function getQueueBucket(session: StudySession, topic: StudyTopic, now: Da
   return minutesUntil <= leadMinutes ? 'due' : 'later'
 }
 
+export function getMyDayStudySessions(sessions: StudySession[], topics: StudyTopic[], todayKey: string) {
+  const topicsById = new Map(topics.map((topic) => [topic.id, topic]))
+  return sessions.filter((session) => {
+    const topic = topicsById.get(session.topic_id)
+    const isRecurring = topic && (topic.repeat_weekdays.length > 0 || topic.spaced_repetition)
+    return !isRecurring || session.scheduled_date >= todayKey
+  })
+}
+
+export function layoutTimedItems<T extends { start: number; duration: number }>(items: T[], minimumDuration = 35) {
+  const orderedItems = items.map((item) => {
+    const start = Math.max(0, Math.min(1440, item.start))
+    const displayDuration = Math.max(minimumDuration, Math.min(item.duration, 1440 - start))
+    const displayStart = Math.min(start, 1440 - displayDuration)
+    return { ...item, displayStart, displayDuration }
+  }).sort((a, b) => a.displayStart - b.displayStart || b.displayDuration - a.displayDuration)
+
+  const layout: (typeof orderedItems[number] & { lane: number; laneCount: number; laneSpan: number })[] = []
+  let clusterStart = 0
+  while (clusterStart < orderedItems.length) {
+    const cluster = [orderedItems[clusterStart]!]
+    let clusterEnd = cluster[0]!.displayStart + cluster[0]!.displayDuration
+    let nextItem = clusterStart + 1
+    while (nextItem < orderedItems.length && orderedItems[nextItem]!.displayStart < clusterEnd) {
+      const item = orderedItems[nextItem]!
+      cluster.push(item)
+      clusterEnd = Math.max(clusterEnd, item.displayStart + item.displayDuration)
+      nextItem += 1
+    }
+
+    const laneEnds: number[] = []
+    const positioned = cluster.map((item) => {
+      const availableLane = laneEnds.findIndex((laneEnd) => laneEnd <= item.displayStart)
+      const lane = availableLane < 0 ? laneEnds.length : availableLane
+      laneEnds[lane] = item.displayStart + item.displayDuration
+      return { ...item, lane }
+    })
+    const laneCount = Math.max(1, laneEnds.length)
+    for (const item of positioned) {
+      let laneSpan = 1
+      while (item.lane + laneSpan < laneCount) {
+        const nextLane = item.lane + laneSpan
+        const itemEnd = item.displayStart + item.displayDuration
+        const collides = positioned.some((other) =>
+          other.lane === nextLane
+          && other.displayStart < itemEnd
+          && item.displayStart < other.displayStart + other.displayDuration)
+        if (collides) break
+        laneSpan += 1
+      }
+      layout.push({ ...item, laneCount, laneSpan })
+    }
+    clusterStart = nextItem
+  }
+  return layout
+}
+
 export function buildTodayQueue(
   sessions: StudySession[],
   topics: StudyTopic[],
@@ -45,8 +102,8 @@ export function buildTodayQueue(
   return sessions.flatMap((session) => {
     if (!['planned', 'started', 'snoozed'].includes(session.status)) return []
     const topic = topicsById.get(session.topic_id)
-    const subject = topic && subjectsById.get(topic.subject_id)
-    if (!topic || !subject || topic.archived_at || topic.skip_until && topic.skip_until >= localDateKey(now)) return []
+    const subject = topic?.subject_id ? subjectsById.get(topic.subject_id) ?? null : null
+    if (!topic || topic.archived_at || topic.skip_until && topic.skip_until >= localDateKey(now)) return []
     const bucket = getQueueBucket(session, topic, now, leadMinutes)
     const [hours = '0', minutes = '0'] = session.scheduled_time?.split(':') ?? []
     const scheduledAt = session.scheduled_time

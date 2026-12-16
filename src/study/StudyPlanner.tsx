@@ -49,17 +49,16 @@ function Modal({ title, children, onClose }: { title: string; children: ReactNod
   </div>
 }
 
-function TopicEditor({ topic, subjects, busy, onCancel, onCreateSubject, onSave, onDelete }: {
+function TopicEditor({ topic, subjects, busy, onCancel, onSave, onDelete }: {
   topic: StudyTopic | null
   subjects: StudySubject[]
   busy: boolean
   onCancel: () => void
-  onCreateSubject: () => void
   onSave: (draft: TopicDraft) => Promise<boolean>
   onDelete: (topic: StudyTopic) => void
 }) {
   const [title, setTitle] = useState(topic?.title ?? '')
-  const [subjectId, setSubjectId] = useState(topic?.subject_id ?? subjects[0]?.id ?? '')
+  const [subjectId, setSubjectId] = useState(topic ? topic.subject_id ?? '' : subjects[0]?.id ?? '')
   const [repeatDays, setRepeatDays] = useState(topic?.repeat_weekdays ?? [])
   const [spacedRepetition, setSpacedRepetition] = useState(topic?.spaced_repetition ?? false)
   const [anytime, setAnytime] = useState(topic?.anytime_today ?? false)
@@ -74,9 +73,9 @@ function TopicEditor({ topic, subjects, busy, onCancel, onCreateSubject, onSave,
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!subjectId || !title.trim()) return
+    if (!title.trim()) return
     await onSave({
-      subject_id: subjectId,
+      subject_id: subjectId || null,
       title: title.trim(),
       repeat_weekdays: repeatDays,
       spaced_repetition: spacedRepetition,
@@ -93,14 +92,13 @@ function TopicEditor({ topic, subjects, busy, onCancel, onCreateSubject, onSave,
   }
 
   return <Modal title={topic?.id ? 'Edit study topic' : 'Add study topic'} onClose={onCancel}>
-    {!subjects.length ? <div className="sp-empty"><p>Create a subject first; topics are always attached to a real subject.</p><button className="button button-primary" onClick={onCreateSubject}><Plus size={14} /> Create subject</button></div> :
-      <form className="sp-form" onSubmit={(event) => void submit(event)}>
+    <form className="sp-form" onSubmit={(event) => void submit(event)}>
         <label>Topic<input autoFocus required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Derivatives practice" /></label>
-        <label>Subject<select value={subjectId} onChange={(event) => {
+        <label>Subject (optional)<select value={subjectId} onChange={(event) => {
           setSubjectId(event.target.value)
           const subject = subjects.find((item) => item.id === event.target.value)
           if (subject && !topic) setDuration(subject.default_duration_minutes)
-        }}>{subjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</select></label>
+        }}><option value="">Independent plan</option>{subjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</select></label>
         <fieldset><legend>Repeat</legend><p className="sp-field-hint">Choose days for a weekly study session, or leave these unchecked for never.</p><div className="sp-weekday-select">{weekdayNames.map((day, index) => <label key={day}><input type="checkbox" checked={repeatDays.includes(index)} onChange={() => toggleDay(index)} />{day}</label>)}</div></fieldset>
         <label className="sp-checkbox"><input type="checkbox" checked={spacedRepetition} onChange={(event) => setSpacedRepetition(event.target.checked)} /> Spaced repetition <small>Reviews follow your recall ratings; this is separate from weekly repeat.</small></label>
         <div className="sp-form-grid">
@@ -118,7 +116,7 @@ function TopicEditor({ topic, subjects, busy, onCancel, onCreateSubject, onSave,
           <button className="button" type="button" onClick={onCancel}>Cancel</button>
           <button className="button button-primary" disabled={busy || !title.trim()} type="submit">{busy ? 'Saving…' : topic?.id ? 'Save changes' : 'Add topic'}</button>
         </div>
-      </form>}
+    </form>
   </Modal>
 }
 
@@ -138,6 +136,26 @@ function DeleteStudyPlanDialog({ topic, busy, error, onCancel, onConfirm }: {
       <div className="sp-modal-actions">
         <button className="button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
         <button className="button sp-remove-session" type="button" onClick={onConfirm} disabled={busy}>{busy ? 'Deleting…' : 'Delete plan'}</button>
+      </div>
+    </div>
+  </Modal>
+}
+
+function DeleteSubjectDialog({ subject, linkedTopics, busy, onCancel, onConfirm }: {
+  subject: StudySubject
+  linkedTopics: StudyTopic[]
+  busy: boolean
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  return <Modal title="Delete subject?" onClose={onCancel}>
+    <div className="sp-form">
+      {linkedTopics.length
+        ? <><p><strong>{subject.name}</strong> still has {linkedTopics.length} active linked {linkedTopics.length === 1 ? 'plan' : 'plans'}.</p><p className="sp-field-hint">Reassign every active plan to another subject or save it as an independent plan first.</p></>
+        : <p>Delete <strong>{subject.name}</strong>? Archived or graduated plans will be detached from it. This can’t be undone.</p>}
+      <div className="sp-modal-actions">
+        <button className="button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
+        <button className="button sp-remove-session" type="button" onClick={onConfirm} disabled={busy || linkedTopics.length > 0}>{busy ? 'Deleting…' : 'Delete subject'}</button>
       </div>
     </div>
   </Modal>
@@ -251,17 +269,16 @@ function StudySlotPicker({ slots, busy, error, onCancel, onAddAvailability, onSe
   </Modal>
 }
 
-function StudySessionEditor({ slot, subjects, busy, error, onCancel, onAddSubject, onSave }: {
+function StudySessionEditor({ slot, subjects, busy, error, onCancel, onSave }: {
   slot: AvailableStudySlot
   subjects: StudySubject[]
   busy: boolean
   error: string
   onCancel: () => void
-  onAddSubject: () => void
-  onSave: (title: string, subjectId: string, durationMinutes: number, slot: AvailableStudySlot) => Promise<boolean>
+  onSave: (title: string, subjectId: string | null, durationMinutes: number, slot: AvailableStudySlot) => Promise<boolean>
 }) {
   const [title, setTitle] = useState('')
-  const [subjectId, setSubjectId] = useState(subjects[0]?.id ?? '')
+  const [subjectId, setSubjectId] = useState('')
   const [durationMinutes, setDurationMinutes] = useState(Math.min(45, slot.maxDurationMinutes))
 
   return <Modal title="Name your study session" onClose={onCancel}>
@@ -276,12 +293,10 @@ function StudySessionEditor({ slot, subjects, busy, error, onCancel, onAddSubjec
       {error && <div className="sp-alert sp-error" role="alert">{error}</div>}
       <label>Session name<input autoFocus maxLength={100} required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="e.g. Review lecture notes" /></label>
       <label>Session length (minutes)<input type="number" min={30} max={slot.maxDurationMinutes} step={1} required value={durationMinutes} onChange={(event) => setDurationMinutes(Number(event.target.value))} /></label>
-      {subjects.length
-        ? <label>Subject<select required value={subjectId} onChange={(event) => setSubjectId(event.target.value)}>{subjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</select></label>
-        : <div className="sp-empty"><strong>Add a subject first</strong><span>Study sessions need a subject in your planner.</span><button className="button" type="button" onClick={onAddSubject}>Add subject</button></div>}
+      <label>Subject (optional)<select value={subjectId} onChange={(event) => setSubjectId(event.target.value)}><option value="">Independent plan</option>{subjects.map((subject) => <option value={subject.id} key={subject.id}>{subject.name}</option>)}</select></label>
       <div className="sp-modal-actions">
         <button className="button" type="button" onClick={onCancel} disabled={busy}>Cancel</button>
-        <button className="button button-primary" type="submit" disabled={busy || !title.trim() || !subjectId || durationMinutes < 30 || durationMinutes > slot.maxDurationMinutes}>{busy ? 'Saving…' : 'Add to calendar'}</button>
+        <button className="button button-primary" type="submit" disabled={busy || !title.trim() || durationMinutes < 30 || durationMinutes > slot.maxDurationMinutes}>{busy ? 'Saving…' : 'Add to calendar'}</button>
       </div>
     </form>
   </Modal>
@@ -313,7 +328,7 @@ function CloseoutDialog({ item, rating, note, busy, onRating, onNote, onCancel, 
 }) {
   return <Modal title="Close out session" onClose={onCancel}>
     <form className="sp-form" onSubmit={onSave}>
-      <p><strong>{item.topic.title}</strong> · {item.subject.name}</p>
+      <p><strong>{item.topic.title}</strong> · {item.subject?.name ?? 'Independent plan'}</p>
       <fieldset><legend>How well could you recall it?</legend><div className="sp-rating-options">{(['again', 'hard', 'good', 'easy'] as RecallRating[]).map((value) => <button type="button" key={value} aria-pressed={rating === value} className={rating === value ? 'selected' : ''} onClick={() => onRating(value)}>{ratingLabels[value]}</button>)}</div></fieldset>
       <label>What was hard? <small>Optional one-line note</small><input maxLength={240} value={note} onChange={(event) => onNote(event.target.value)} placeholder="I mixed up the chain rule…" /></label>
       <div className="sp-modal-actions"><button className="button" type="button" onClick={onCancel}>Cancel</button><button className="button button-primary" disabled={busy} type="submit">{busy ? 'Saving…' : 'Save session'}</button></div>
@@ -382,11 +397,13 @@ import {
   dateFromKey,
   findFreeSlots,
   generateStudyOccurrences,
+  getMyDayStudySessions,
   getQueueBucket,
   getMinutes,
   getNextStudyDate,
   getReadiness,
   getRecallTrend,
+  layoutTimedItems,
   listAvailableStudySlots,
   localDateKey,
   nextLocalDate,
@@ -570,11 +587,12 @@ export function MyDayStudyQueue({ client, userId, todayKey, onProgressChange, on
         setSubjects(subjects)
         setTopics(topics)
         const studySessions = (sessionsResult.data ?? []) as StudySession[]
-        setCompletedCount(studySessions.filter((session) =>
+        const myDaySessions = getMyDayStudySessions(studySessions, topics, todayKey)
+        setCompletedCount(myDaySessions.filter((session) =>
           session.status === 'completed'
           && session.ended_at
           && localDateKey(new Date(session.ended_at)) === todayKey).length)
-        setItems(buildTodayQueue(studySessions, topics, subjects, now, currentLeadMinutes))
+        setItems(buildTodayQueue(myDaySessions, topics, subjects, now, currentLeadMinutes))
         setLoading(false)
       }
     }
@@ -698,6 +716,7 @@ export function MyDayStudyQueue({ client, userId, todayKey, onProgressChange, on
       recall_probability: recall.predictedRecall,
       spaced_repetition: !graduated,
       graduated_at: graduated ? finishedAt.toISOString() : null,
+      subject_id: graduated ? null : topic.subject_id,
     } : { last_reviewed_at: finishedAt.toISOString() }
     const updatedTopic = { ...topic, ...topicUpdates }
     const localReview: StudyReview = { ...reviewPayload, id: `offline:${closeout.session.id}` }
@@ -791,7 +810,7 @@ export function MyDayStudyQueue({ client, userId, todayKey, onProgressChange, on
               <button className="my-day-check" aria-label={doneLabel} disabled={busy || Boolean(busySessionId)} onClick={() => openCloseout(item)}><Check size={13} /></button>
               <div className="my-day-item-copy">
                 <strong>{item.topic.title}</strong>
-                <span>{item.subject.name} · {item.session.scheduled_time?.slice(0, 5) ?? 'Anytime today'} · {item.session.duration_minutes} min · {item.bucket === 'overdue' ? 'Overdue' : item.bucket === 'due' ? 'Due now' : 'Later today'}</span>
+                <span>{item.subject?.name ?? 'Independent plan'} · {item.session.scheduled_time?.slice(0, 5) ?? 'Anytime today'} · {item.session.duration_minutes} min · {item.bucket === 'overdue' ? 'Overdue' : item.bucket === 'due' ? 'Due now' : 'Later today'}</span>
                 {item.topic.goal && <span>Goal: {item.topic.goal}</span>}
                 {item.topic.first_step && <span>Start with: {item.topic.first_step}</span>}
               </div>
@@ -842,6 +861,7 @@ export function StudyPlanner({
   const [editingTopic, setEditingTopic] = useState<StudyTopic | null>(null)
   const [topicToDelete, setTopicToDelete] = useState<StudyTopic | null>(null)
   const [editingSubject, setEditingSubject] = useState<StudySubject | null>(null)
+  const [subjectToDelete, setSubjectToDelete] = useState<StudySubject | null>(null)
   const [closeout, setCloseout] = useState<QueuedStudySession | null>(null)
   const [selectedCalendarSession, setSelectedCalendarSession] = useState<StudySession | null>(null)
   const [rating, setRating] = useState<RecallRating>('good')
@@ -1164,7 +1184,7 @@ export function StudyPlanner({
           await sendNotification(
             `missed:${item.session.id}`,
             'A study session was missed',
-            `${item.topic.title} · ${item.subject.name}. Reschedule or skip it in your study queue.`,
+            `${item.topic.title} · ${item.subject?.name ?? 'Independent plan'}. Reschedule or skip it in your study queue.`,
             now,
           )
           continue
@@ -1175,7 +1195,7 @@ export function StudyPlanner({
           await sendNotification(
             `session:${item.session.id}`,
             'Study session coming up',
-            `${item.topic.title} · ${item.subject.name}`,
+            `${item.topic.title} · ${item.subject?.name ?? 'Independent plan'}`,
             now,
           )
         }
@@ -1232,6 +1252,59 @@ export function StudyPlanner({
       : [...current, result.data as StudySubject].sort((a, b) => a.name.localeCompare(b.name)))
     setNoticeMessage(editingSubject ? 'Subject updated.' : 'Subject added.')
     return true
+  }
+
+  async function deleteSubject(subject: StudySubject) {
+    setBusy(true)
+    const linkedTopicsResult = await client.from('study_topics').select('id,archived_at,graduated_at')
+      .eq('subject_id', subject.id).eq('user_id', userId)
+    if (linkedTopicsResult.error) {
+      setBusy(false)
+      setErrorMessage(`Could not check the subject's plans: ${linkedTopicsResult.error.message}`)
+      return
+    }
+    const linkedTopics = linkedTopicsResult.data ?? []
+    const activeLinkedTopics = linkedTopics.filter((topic) => !topic.archived_at && !topic.graduated_at)
+    if (activeLinkedTopics.length) {
+      setBusy(false)
+      setErrorMessage(`Reassign all ${activeLinkedTopics.length} active ${activeLinkedTopics.length === 1 ? 'plan' : 'plans'} before deleting this subject.`)
+      return
+    }
+    const inactiveTopicIds = linkedTopics.map((topic) => topic.id)
+    if (inactiveTopicIds.length) {
+      const { data: detachedTopics, error: detachError } = await client.from('study_topics').update({ subject_id: null })
+        .in('id', inactiveTopicIds).eq('user_id', userId).select('id')
+      if (detachError) {
+        setBusy(false)
+        setErrorMessage(`Could not detach inactive plans from the subject: ${detachError.message}`)
+        return
+      }
+      if (detachedTopics.length !== inactiveTopicIds.length) {
+        setBusy(false)
+        setErrorMessage('Could not detach all inactive plans. Check that your database allows you to update your own plans.')
+        return
+      }
+      const inactiveTopicIdSet = new Set(inactiveTopicIds)
+      setTopics((current) => current.map((topic) =>
+        inactiveTopicIdSet.has(topic.id) ? { ...topic, subject_id: null } : topic))
+    }
+
+    const { data: deletedSubject, error: deleteError } = await client.from('study_subjects').delete()
+      .eq('id', subject.id).eq('user_id', userId).select('id').maybeSingle()
+    setBusy(false)
+    if (deleteError) {
+      setErrorMessage(deleteError.code === '23503'
+        ? 'Reassign the subject’s linked plans before deleting this subject.'
+        : `Could not delete subject: ${deleteError.message}`)
+      return
+    }
+    if (!deletedSubject) {
+      setErrorMessage('The subject was not deleted. Check that your database allows you to delete your own subjects.')
+      return
+    }
+    setSubjects((current) => current.filter((item) => item.id !== subject.id))
+    setSubjectToDelete(null)
+    setNoticeMessage('Subject deleted.')
   }
 
   async function saveTopic(draft: TopicDraft) {
@@ -1379,6 +1452,7 @@ export function StudyPlanner({
       recall_probability: recall.predictedRecall,
       spaced_repetition: !graduated,
       graduated_at: graduated ? now.toISOString() : null,
+      subject_id: graduated ? null : topic.subject_id,
     } : { last_reviewed_at: now.toISOString() }
     const localReview: StudyReview = { ...reviewPayload, id: `offline:${closeout.session.id}` }
     const updatedTopic = { ...topic, ...topicUpdates }
@@ -1514,11 +1588,14 @@ export function StudyPlanner({
   }
 
   async function archiveTopic(topic: StudyTopic) {
-    const { error: updateError } = await client.from('study_topics').update({ archived_at: new Date().toISOString() })
-      .eq('id', topic.id).eq('user_id', userId)
+    const archivedAt = new Date().toISOString()
+    const { data: archivedTopic, error: updateError } = await client.from('study_topics')
+      .update({ archived_at: archivedAt, subject_id: null })
+      .eq('id', topic.id).eq('user_id', userId).select('id').maybeSingle()
     if (updateError) setErrorMessage(`Could not archive topic: ${updateError.message}`)
+    else if (!archivedTopic) setErrorMessage('The study plan was not archived. Check that your database allows you to update your own plans.')
     else {
-      setTopics((current) => current.map((item) => item.id === topic.id ? { ...item, archived_at: new Date().toISOString() } : item))
+      setTopics((current) => current.map((item) => item.id === topic.id ? { ...item, archived_at: archivedAt, subject_id: null } : item))
       setNoticeMessage('Topic archived.')
     }
   }
@@ -1530,29 +1607,53 @@ export function StudyPlanner({
     }
 
     setBusy(true)
-    const { error: sessionError } = await client.from('study_sessions').delete()
+    const sessionFilter = client.from('study_sessions').select('id')
       .eq('topic_id', topic.id)
       .eq('user_id', userId)
       .in('status', ['planned', 'snoozed', 'skipped'])
+    const { data: sessionsToRemove, error: sessionLookupError } = await sessionFilter
+    if (sessionLookupError) {
+      setBusy(false)
+      setErrorMessage(`Could not check the plan's repetitions: ${sessionLookupError.message}`)
+      return false
+    }
+
+    const { data: removedSessions, error: sessionError } = await client.from('study_sessions').delete()
+      .eq('topic_id', topic.id)
+      .eq('user_id', userId)
+      .in('status', ['planned', 'snoozed', 'skipped'])
+      .select('id')
     if (sessionError) {
       setBusy(false)
       setErrorMessage(`Could not remove the plan's repetitions: ${sessionError.message}`)
+      return false
+    }
+    if (removedSessions.length !== sessionsToRemove.length) {
+      setBusy(false)
+      setErrorMessage('Could not remove all repetitions. Check that your database allows you to delete your own study sessions.')
+      void load()
       return false
     }
     setSessions((current) => current.filter((session) =>
       session.topic_id !== topic.id || !['planned', 'snoozed', 'skipped'].includes(session.status)))
 
     const archivedAt = new Date().toISOString()
-    const { error: archiveError } = await client.from('study_topics').update({ archived_at: archivedAt })
-      .eq('id', topic.id).eq('user_id', userId)
+    const { data: archivedTopic, error: archiveError } = await client.from('study_topics')
+      .update({ archived_at: archivedAt, subject_id: null })
+      .eq('id', topic.id).eq('user_id', userId).select('id').maybeSingle()
     setBusy(false)
     if (archiveError) {
       setErrorMessage(`Upcoming sessions were removed, but the study plan could not be archived: ${archiveError.message}`)
       void load()
       return false
     }
+    if (!archivedTopic) {
+      setErrorMessage('Upcoming sessions were removed, but the study plan was not archived. Check that your database allows you to update your own plans.')
+      void load()
+      return false
+    }
 
-    setTopics((current) => current.map((item) => item.id === topic.id ? { ...item, archived_at: archivedAt } : item))
+    setTopics((current) => current.map((item) => item.id === topic.id ? { ...item, archived_at: archivedAt, subject_id: null } : item))
     setTopicDialog(false)
     setEditingTopic(null)
     setTopicToDelete(null)
@@ -1575,7 +1676,7 @@ export function StudyPlanner({
     }
   }
 
-  async function saveNamedStudySession(title: string, subjectId: string, durationMinutes: number, slot: AvailableStudySlot): Promise<boolean> {
+  async function saveNamedStudySession(title: string, subjectId: string | null, durationMinutes: number, slot: AvailableStudySlot): Promise<boolean> {
     const now = today()
     const weekStart = dateOffset(now, -dateFromKey(now).getDay())
     const weekEnd = dateOffset(weekStart, 6)
@@ -1673,7 +1774,7 @@ export function StudyPlanner({
     setEditingTopic({
       id: '',
       user_id: userId,
-      subject_id: parsed.subjectId ?? subjects[0]?.id ?? '',
+      subject_id: parsed.subjectId ?? subjects[0]?.id ?? null,
       legacy_reminder_id: null,
       title: parsed.title,
       repeat_weekdays: parsed.repeatDays,
@@ -1866,14 +1967,7 @@ export function StudyPlanner({
           duration: item.habit.estimated_minutes ?? 15,
         })),
     ].sort((a, b) => a.start - b.start)
-    const laneEnds: number[] = []
-    const positionedItems = timedAgenda.map((item) => {
-      const availableLane = laneEnds.findIndex((laneEnd) => laneEnd <= item.start)
-      const lane = availableLane < 0 ? laneEnds.length : availableLane
-      laneEnds[lane] = Math.min(1440, item.start + item.duration)
-      return { ...item, lane }
-    })
-    const laneCount = Math.max(1, laneEnds.length)
+    const positionedItems = layoutTimedItems(timedAgenda)
     return {
       date,
       day: dateFromKey(date).getDay(),
@@ -1884,9 +1978,34 @@ export function StudyPlanner({
       }),
       allDayDisciplineItems: disciplineItems.filter((item) => !item.habit.cue_time),
       allDayItems: items.filter((item) => !item.session.scheduled_time),
-      timedTasks: positionedItems.filter((item) => item.kind === 'task').map((item) => ({ ...item.item, start: item.start, lane: item.lane, laneCount })),
-      timedItems: positionedItems.filter((item) => item.kind === 'study').map((item) => ({ ...item.item, start: item.start, lane: item.lane, laneCount })),
-      timedDisciplineItems: positionedItems.filter((item) => item.kind === 'discipline').map((item) => ({ ...item.item, start: item.start, duration: item.duration, lane: item.lane, laneCount })),
+      timedTasks: positionedItems.filter((item) => item.kind === 'task').map((item) => ({
+        ...item.item,
+        start: item.start,
+        displayStart: item.displayStart,
+        displayDuration: item.displayDuration,
+        lane: item.lane,
+        laneCount: item.laneCount,
+        laneSpan: item.laneSpan,
+      })),
+      timedItems: positionedItems.filter((item) => item.kind === 'study').map((item) => ({
+        ...item.item,
+        start: item.start,
+        displayStart: item.displayStart,
+        displayDuration: item.displayDuration,
+        lane: item.lane,
+        laneCount: item.laneCount,
+        laneSpan: item.laneSpan,
+      })),
+      timedDisciplineItems: positionedItems.filter((item) => item.kind === 'discipline').map((item) => ({
+        ...item.item,
+        start: item.start,
+        duration: item.duration,
+        displayStart: item.displayStart,
+        displayDuration: item.displayDuration,
+        lane: item.lane,
+        laneCount: item.laneCount,
+        laneSpan: item.laneSpan,
+      })),
       availability: availability.filter((item) =>
         item.active
         && item.week_start === dateOffset(date, -dateFromKey(date).getDay())
@@ -1937,7 +2056,7 @@ export function StudyPlanner({
         <span className="sp-subject-dot" style={{ backgroundColor: subject?.color ?? '#89928a' }} />
         <div className="sp-topic-copy">
           <strong>{topic.title}</strong>
-          <span>{subject?.name ?? 'Unknown subject'} · {topic.duration_minutes} min{topic.anytime_today ? ' · Anytime today' : topic.start_time ? ` · ${topic.start_time.slice(0, 5)}` : ''}</span>
+          <span>{subject?.name ?? 'Independent plan'} · {topic.duration_minutes} min{topic.anytime_today ? ' · Anytime today' : topic.start_time ? ` · ${topic.start_time.slice(0, 5)}` : ''}</span>
           {topic.goal && <small>Goal: {topic.goal}</small>}
           {topic.first_step && <small>Start with: {topic.first_step}</small>}
           {topic.materials_url && <a href={topic.materials_url} target="_blank" rel="noreferrer">Open materials</a>}
@@ -1957,7 +2076,7 @@ export function StudyPlanner({
           <button onClick={() => openTopic(topic)}>Edit topic</button>
           <button onClick={() => { setTopicToSkip(topic); setSkipDate(dateOffset(todayKey, 7)) }}>Skip until…</button>
           <button onClick={() => void archiveTopic(topic)}>Archive</button>
-          <button onClick={() => { setEditingSubject(subject ?? null); setSubjectDialog(true) }}>Edit subject</button>
+          {subject && <button onClick={() => { setEditingSubject(subject); setSubjectDialog(true) }}>Edit subject</button>}
         </div>
       </details>
     </article>
@@ -1967,10 +2086,10 @@ export function StudyPlanner({
     const isActive = activeSession?.session.id === item.session.id
     const duration = isActive ? minutesSince(item.session.started_at, timerNow) : item.session.duration_minutes
     return <article className={`sp-queue-card ${isActive ? 'is-active' : ''}`} key={item.session.id}>
-      <span className="sp-subject-dot" style={{ backgroundColor: item.subject.color }} />
+      <span className="sp-subject-dot" style={{ backgroundColor: item.subject?.color ?? '#568467' }} />
       <div className="sp-queue-copy">
         <div className="sp-queue-title"><strong>{item.topic.title}</strong><span className={`sp-status sp-status-${item.bucket}`}>{item.bucket === 'overdue' ? 'Overdue' : item.bucket === 'due' ? 'Due now' : 'Later today'}</span></div>
-        <span>{item.subject.name} · {item.session.scheduled_time?.slice(0, 5) ?? 'Anytime today'} · {item.session.duration_minutes} min · {item.session.reason === 'both' ? 'Study + review' : item.session.reason === 'review' ? 'Review' : 'Study'}</span>
+        <span>{item.subject?.name ?? 'Independent plan'} · {item.session.scheduled_time?.slice(0, 5) ?? 'Anytime today'} · {item.session.duration_minutes} min · {item.session.reason === 'both' ? 'Study + review' : item.session.reason === 'review' ? 'Review' : 'Study'}</span>
         {item.topic.goal && <small>Goal: {item.topic.goal}</small>}
         {item.topic.first_step && <small>Start with: {item.topic.first_step}</small>}
         {isActive && <strong className="sp-timer">{duration} min elapsed</strong>}
@@ -2040,19 +2159,19 @@ export function StudyPlanner({
         <button className="button" onClick={() => void softResetBacklog()}>Soft reset backlog</button>
       </aside>}
       {activeSession && <section className="sp-start-now">
-        <div><span className="sp-eyebrow">START NOW</span><h2>{activeSession.topic.title}</h2><p>{activeSession.subject.name} · {minutesSince(activeSession.session.started_at, timerNow)} minutes elapsed</p></div>
+        <div><span className="sp-eyebrow">START NOW</span><h2>{activeSession.topic.title}</h2><p>{activeSession.subject?.name ?? 'Independent plan'} · {minutesSince(activeSession.session.started_at, timerNow)} minutes elapsed</p></div>
         <button className="button button-primary" onClick={() => openCloseout(activeSession)}><Check size={15} /> Finish session</button>
       </section>}
       {!activeSession && nextNow && <section className="sp-start-now">
-        <div><span className="sp-eyebrow">START NOW</span><h2>{nextNow.topic.title}</h2><p>{nextNow.subject.name} · {nextNow.session.duration_minutes} minutes{nextNow.topic.first_step ? ` · ${nextNow.topic.first_step}` : ''}</p></div>
+        <div><span className="sp-eyebrow">START NOW</span><h2>{nextNow.topic.title}</h2><p>{nextNow.subject?.name ?? 'Independent plan'} · {nextNow.session.duration_minutes} minutes{nextNow.topic.first_step ? ` · ${nextNow.topic.first_step}` : ''}</p></div>
         <button className="button button-primary" onClick={() => void startSession(nextNow)}><Play size={15} /> Start</button>
       </section>}
       <section className="sp-section">
         <div className="sp-section-heading"><div><h2>Today queue</h2><p>{overdueCount} overdue · {dueCount} due now · {todayQueue.length - overdueCount - dueCount} later today</p></div>
           <label className="sp-search"><Search size={15} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter by topic or subject" /></label>
         </div>
-        {todayQueue.filter((item) => !search.trim() || `${item.topic.title} ${item.subject.name}`.toLowerCase().includes(search.trim().toLowerCase())).length
-          ? <div className="sp-queue-list">{todayQueue.filter((item) => !search.trim() || `${item.topic.title} ${item.subject.name}`.toLowerCase().includes(search.trim().toLowerCase())).map(renderQueueItem)}</div>
+        {todayQueue.filter((item) => !search.trim() || `${item.topic.title} ${item.subject?.name ?? 'Independent plan'}`.toLowerCase().includes(search.trim().toLowerCase())).length
+          ? <div className="sp-queue-list">{todayQueue.filter((item) => !search.trim() || `${item.topic.title} ${item.subject?.name ?? 'Independent plan'}`.toLowerCase().includes(search.trim().toLowerCase())).map(renderQueueItem)}</div>
           : <div className="sp-empty"><BookOpen size={22} /><strong>Your queue is clear</strong><span>Add a topic or check the upcoming planner for your next study block.</span><button className="button button-primary" onClick={addTopic}><Plus size={15} /> Add a topic</button></div>}
       </section>
     </>}
@@ -2066,8 +2185,8 @@ export function StudyPlanner({
       }).map((session) => {
         const topic = topics.find((item) => item.id === session.topic_id)
         const subject = topic && subjectFor(topic)
-        if (!topic || !subject) return null
-        return <article className="sp-queue-card" key={session.id}><span className="sp-subject-dot" style={{ backgroundColor: subject.color }} /><div className="sp-queue-copy"><strong>{topic.title}</strong><span>{subject.name} · {new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric' }).format(dateFromKey(session.scheduled_date))} · {session.scheduled_time?.slice(0, 5) ?? 'Anytime'} · {session.duration_minutes} min</span></div><button className="button" onClick={() => openTopic(topic)}>Edit</button></article>
+        if (!topic) return null
+        return <article className="sp-queue-card" key={session.id}><span className="sp-subject-dot" style={{ backgroundColor: subject?.color ?? '#568467' }} /><div className="sp-queue-copy"><strong>{topic.title}</strong><span>{subject?.name ?? 'Independent plan'} · {new Intl.DateTimeFormat('en', { weekday: 'short', month: 'short', day: 'numeric' }).format(dateFromKey(session.scheduled_date))} · {session.scheduled_time?.slice(0, 5) ?? 'Anytime'} · {session.duration_minutes} min</span></div><button className="button" onClick={() => openTopic(topic)}>Edit</button></article>
       })}</div> : <div className="sp-empty">No upcoming sessions yet.</div>}
       <div className="sp-topic-list">{activeTopics.filter((topic) => topic.repeat_weekdays.length || topic.spaced_repetition).map(renderTopicRow)}</div>
     </section>}
@@ -2077,7 +2196,8 @@ export function StudyPlanner({
       {searchResults.length ? <div className="sp-topic-list">{searchResults.map((topic) => <div className="sp-topic-restore" key={topic.id}>{renderTopicRow(topic)}<button className="button" onClick={() => void restoreTopic(topic)}>Restore</button></div>)}</div> : <div className="sp-empty">Nothing here right now.</div>}
     </section>}
 
-    {screen === 'planner' && <div className="sp-two-column">
+    {screen === 'planner' && <>
+      <div className="sp-two-column">
       <section className="sp-section">
         <div className="sp-section-heading">
           <div><h2>Free-slot suggestions</h2><p>Choose an open time this week and add it to your calendar.</p></div>
@@ -2094,9 +2214,14 @@ export function StudyPlanner({
       </section>
       <section className="sp-section">
         <div className="sp-section-heading"><div><h2>Subjects</h2><p>Targets, default session length, and exam dates.</p></div><button className="button" onClick={() => { setEditingSubject(null); setSubjectDialog(true) }}><Plus size={14} /> Add subject</button></div>
-        {subjectOptions.length ? <div className="sp-subject-list">{subjectOptions.map((subject) => <article key={subject.id} className="sp-subject-card"><span className="sp-subject-dot" style={{ backgroundColor: subject.color }} /><div><strong>{subject.name}</strong><span>{Math.round(subject.weekly_target_minutes / 60)}h target / week · {subject.default_duration_minutes} min default</span>{subject.exam_date && <small>Exam {new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(dateFromKey(subject.exam_date))}</small>}</div><button className="button sp-subject-edit" aria-label={`Edit ${subject.name}`} onClick={() => { setEditingSubject(subject); setSubjectDialog(true) }}>Edit</button></article>)}</div> : <div className="sp-empty">Create a subject before adding topics.</div>}
+        {subjectOptions.length ? <div className="sp-subject-list">{subjectOptions.map((subject) => <article key={subject.id} className="sp-subject-card"><span className="sp-subject-dot" style={{ backgroundColor: subject.color }} /><div><strong>{subject.name}</strong><span>{Math.round(subject.weekly_target_minutes / 60)}h target / week · {subject.default_duration_minutes} min default</span>{subject.exam_date && <small>Exam {new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(dateFromKey(subject.exam_date))}</small>}</div><button className="button sp-subject-edit" aria-label={`Edit ${subject.name}`} onClick={() => { setEditingSubject(subject); setSubjectDialog(true) }}>Edit</button><button className="button sp-remove-session" aria-label={`Delete ${subject.name}`} onClick={() => { setError(''); setSubjectToDelete(subject) }}>Delete</button></article>)}</div> : <div className="sp-empty">No subjects yet. You can still add independent study plans.</div>}
       </section>
-    </div>}
+    </div>
+      <section className="sp-section">
+        <div className="sp-section-heading"><div><h2>Study plans</h2><p>Attach a plan to a subject or keep it independent.</p></div><button className="button" onClick={addTopic}><Plus size={14} /> Add plan</button></div>
+        {activeTopics.length ? <div className="sp-topic-list">{activeTopics.map(renderTopicRow)}</div> : <div className="sp-empty">No study plans yet.</div>}
+      </section>
+    </>}
 
     {screen === 'calendar' && <section className="sp-section sp-week-view" aria-label="Weekly study calendar">
       <header className="sp-week-toolbar">
@@ -2198,18 +2323,18 @@ export function StudyPlanner({
                   <span>{window.label}</span>
                 </div>
               })}
-              {timedTasks.map(({ task, subtask, dueAt, start, lane, laneCount }) => {
+              {timedTasks.map(({ task, subtask, dueAt, start, displayStart, displayDuration, lane, laneCount, laneSpan }) => {
                 const title = subtask?.title ?? task.title
                 const completed = Boolean(subtask ? subtask.completed_at : task.completed_at)
                 return <button
                   type="button"
                   key={subtask?.id ?? task.id}
-                  className={`week-agenda-task sp-week-event task-calendar-event task-${task.priority} ${completed ? 'done' : ''} ${laneCount > 1 ? 'is-overlapped' : ''}`}
+                  className={`week-agenda-task sp-week-event task-calendar-event task-${task.priority} ${completed ? 'done' : ''} ${laneSpan < laneCount ? 'is-overlapped' : ''}`}
                   style={{
-                    top: `${start / 60 * 48}px`,
-                    height: `${Math.max(28, 30 / 60 * 48)}px`,
+                    top: `${displayStart / 60 * 48}px`,
+                    height: `${displayDuration / 60 * 48}px`,
                     left: `calc(${lane * 100 / laneCount}% + 2px)`,
-                    width: `calc(${100 / laneCount}% - 4px)`,
+                    width: `calc(${laneSpan * 100 / laneCount}% - 4px)`,
                   }}
                   title={`${title}${subtask ? ` · Subtask of ${task.title}` : ''} · Due ${new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(dueAt))} at ${clockLabel(start)}`}
                   onClick={() => onOpenTask?.(task)}
@@ -2222,20 +2347,19 @@ export function StudyPlanner({
                   {subtask && <span className="sp-week-event-detail">Subtask · {task.title}</span>}
                 </button>
               })}
-              {timedItems.map(({ session, topic, subject, start, lane, laneCount }) => {
-                const duration = Math.min(session.duration_minutes, 1440 - start)
+              {timedItems.map(({ session, topic, subject, start, displayStart, displayDuration, lane, laneCount, laneSpan }) => {
                 const end = start + session.duration_minutes
                 const endText = `${clockLabel(end)}${end >= 1440 ? ' +1 day' : ''}`
                 const planDetail = topic?.first_step || topic?.goal
                 return <button
                   type="button"
                   key={session.id}
-                  className={`week-agenda-task sp-week-event ${session.status === 'completed' ? 'done' : ''} ${session.status === 'started' ? 'is-active' : ''} ${laneCount > 1 ? 'is-overlapped' : ''}`}
+                  className={`week-agenda-task sp-week-event ${session.status === 'completed' ? 'done' : ''} ${session.status === 'started' ? 'is-active' : ''} ${laneSpan < laneCount ? 'is-overlapped' : ''}`}
                   style={{
-                    top: `${start / 60 * 48}px`,
-                    height: `${Math.max(22, duration / 60 * 48)}px`,
+                    top: `${displayStart / 60 * 48}px`,
+                    height: `${displayDuration / 60 * 48}px`,
                     left: `calc(${lane * 100 / laneCount}% + 2px)`,
-                    width: `calc(${100 / laneCount}% - 4px)`,
+                    width: `calc(${laneSpan * 100 / laneCount}% - 4px)`,
                     borderLeftColor: subject?.color ?? '#568467',
                   }}
                   title={`${subject?.name ?? 'Study'} · ${topic?.title ?? 'Study session'} · ${clockLabel(start)}–${endText} · ${session.status}${planDetail ? ` · ${planDetail}` : ''}`}
@@ -2249,15 +2373,15 @@ export function StudyPlanner({
                   {planDetail && <span className="sp-week-event-detail">{planDetail}</span>}
                 </button>
               })}
-              {timedDisciplineItems.map(({ habit, completed, start, duration, lane, laneCount, canCheckIn }) => <button
+              {timedDisciplineItems.map(({ habit, completed, start, duration, displayStart, displayDuration, lane, laneCount, laneSpan, canCheckIn }) => <button
                 type="button"
                 key={`discipline-${habit.id}`}
-                className={`week-agenda-task sp-week-event discipline-calendar-event discipline-timed-event ${completed ? 'done' : ''}`}
+                className={`week-agenda-task sp-week-event discipline-calendar-event discipline-timed-event ${completed ? 'done' : ''} ${laneSpan < laneCount ? 'is-overlapped' : ''}`}
                 style={{
-                  top: `${start / 60 * 48}px`,
-                  height: `${Math.max(25, Math.min(duration, 1440 - start) / 60 * 48)}px`,
+                  top: `${displayStart / 60 * 48}px`,
+                  height: `${displayDuration / 60 * 48}px`,
                   left: `calc(${lane * 100 / laneCount}% + 2px)`,
-                  width: `calc(${100 / laneCount}% - 4px)`,
+                  width: `calc(${laneSpan * 100 / laneCount}% - 4px)`,
                   borderLeftColor: habit.color ?? '#8a67a8',
                 }}
                 title={`${habit.title} · Minimum: ${habit.minimum_action} · ${clockLabel(start)} · ${duration} min`}
@@ -2308,7 +2432,6 @@ export function StudyPlanner({
       subjects={subjectOptions}
       busy={busy}
       onCancel={() => { setTopicDialog(false); setEditingTopic(null) }}
-      onCreateSubject={() => { setTopicDialog(false); setSubjectDialog(true) }}
       onSave={saveTopic}
       onDelete={(topic) => { setError(''); setTopicToDelete(topic) }}
     />}
@@ -2320,6 +2443,14 @@ export function StudyPlanner({
       onConfirm={() => void deleteStudyPlan(topicToDelete)}
     />}
     {subjectDialog && <SubjectEditor subject={editingSubject} busy={busy} onCancel={() => { setSubjectDialog(false); setEditingSubject(null) }} onSave={saveSubject} />}
+    {subjectToDelete && <DeleteSubjectDialog
+      subject={subjectToDelete}
+      linkedTopics={topics.filter((topic) =>
+        topic.subject_id === subjectToDelete.id && !topic.archived_at && !topic.graduated_at)}
+      busy={busy}
+      onCancel={() => setSubjectToDelete(null)}
+      onConfirm={() => void deleteSubject(subjectToDelete)}
+    />}
     {availabilityDialog && <AvailabilityEditor onCancel={() => setAvailabilityDialog(false)} onSave={saveAvailability} />}
     {slotPickerOpen && <StudySlotPicker
       slots={currentWeekSlotSuggestions}
@@ -2335,7 +2466,6 @@ export function StudyPlanner({
       busy={busy}
       error={error}
       onCancel={() => setSelectedStudySlot(null)}
-      onAddSubject={() => { setSelectedStudySlot(null); setSubjectDialog(true) }}
       onSave={saveNamedStudySession}
     />}
     {selectedCalendarSession && <CalendarSessionDialog

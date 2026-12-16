@@ -18,7 +18,7 @@ export type StudySubject = {
 export type StudyTopic = {
   id: string
   user_id: string
-  subject_id: string
+  subject_id: string | null
   legacy_reminder_id: string | null
   title: string
   repeat_weekdays: number[]
@@ -102,7 +102,7 @@ export type QueueBucket = 'overdue' | 'due' | 'later'
 export type QueuedStudySession = {
   session: StudySession
   topic: StudyTopic
-  subject: StudySubject
+  subject: StudySubject | null
   bucket: QueueBucket
   scheduledAt: Date
 }
