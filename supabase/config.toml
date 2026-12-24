@@ -1,2 +1,5 @@
 [functions.study-feed]
 verify_jwt = false
+
+[functions.task-push-dispatch]
+verify_jwt = false

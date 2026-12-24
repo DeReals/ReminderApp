@@ -1,12 +1,12 @@
 # Daymark
 
-A responsive to-do app built with React, TypeScript, Vite, and Supabase. It includes email/password accounts, private task storage, priorities, categories, due dates, search, filters, and a month calendar. Phone notifications and text messages are intentionally left for a later version.
+A responsive to-do app built with React, TypeScript, Vite, and Supabase. It includes email/password accounts, private task storage, priorities, categories, due dates, search, filters, a month calendar, and Web Push task reminders.
 
 ## Get started
 
 1. Create a Supabase project.
 2. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env` from the project's API settings. The existing `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` names are also supported.
-3. In the Supabase SQL Editor, run `20261031000000_create_tasks.sql`, `20261101220000_create_task_subtasks.sql`, `20261031223000_create_study_reminders.sql`, `20261031230000_add_spaced_repetition.sql`, `20261031233000_create_discipline_coach.sql`, `20261031234000_enable_discipline_commitment_delete.sql`, `20261105170000_add_study_reminder_completion.sql`, `20261108205000_add_study_reminder_end_time.sql`, `20261111214000_scope_study_availability_to_current_week.sql`, and `20261128083600_harden_discipline_coach.sql` in that order. The older study-card migration is no longer needed; if you already ran it, its table is left untouched and the app no longer uses it.
+3. In the Supabase SQL Editor, run `20261031000000_create_tasks.sql`, `20261101220000_create_task_subtasks.sql`, `20261031223000_create_study_reminders.sql`, `20261031230000_add_spaced_repetition.sql`, `20261031233000_create_discipline_coach.sql`, `20261031234000_enable_discipline_commitment_delete.sql`, `20261105170000_add_study_reminder_completion.sql`, `20261108205000_add_study_reminder_end_time.sql`, `20261111214000_scope_study_availability_to_current_week.sql`, `20261128083600_harden_discipline_coach.sql`, and `20261224000000_add_task_web_push.sql` in that order. The older study-card migration is no longer needed; if you already ran it, its table is left untouched and the app no longer uses it.
 4. Install dependencies and start the app:
 
    ```sh
@@ -16,7 +16,48 @@ A responsive to-do app built with React, TypeScript, Vite, and Supabase. It incl
 
 5. Open the local URL printed by Vite and create an account. If email confirmation is enabled in Supabase Auth, confirm the signup email before signing in.
 
-The migrations enable Row Level Security and scope every task, study-reminder, and discipline-coach operation to its owner. They can be safely run again. Study reminders can be marked complete per scheduled day; completing a spaced review also schedules its next interval, using 1 day, 3 days, 1 week, 3 weeks, 6 weeks, 3 months, 6 months, and 1 year intervals. The discipline coach lets you define small minimum actions, weekly cues, daily check-ins, and follow-through streaks. Browser notifications require permission and the app to remain open; reminders when the app is closed require a push-notification service. Only use the Supabase anon/publishable key in the browser; never put a service-role key in `.env`.
+The migrations enable Row Level Security and scope task, study-reminder, and discipline-coach operations to their owner. They can be safely run again. Study reminders can be marked complete per scheduled day; completing a spaced review also schedules its next interval, using 1 day, 3 days, 1 week, 3 weeks, 6 weeks, 3 months, 6 months, and 1 year intervals. The discipline coach lets you define small minimum actions, weekly cues, daily check-ins, and follow-through streaks.
+
+Task Web Push notifications are sent at a task's due time, including when Daymark is closed. To configure delivery:
+
+1. Generate a VAPID key pair with `npx web-push generate-vapid-keys`. Add the public key to your app's `.env` as `VITE_VAPID_PUBLIC_KEY=...`.
+2. Deploy the dispatcher with `supabase functions deploy task-push-dispatch`. Generate a long random cron secret (for example, `openssl rand -hex 32`) and set the function secrets:
+
+   ```sh
+   supabase secrets set \
+     VAPID_PUBLIC_KEY="<public-key>" \
+     VAPID_PRIVATE_KEY="<private-key>" \
+     VAPID_SUBJECT="mailto:you@example.com" \
+     TASK_PUSH_CRON_SECRET="<random-secret>"
+   ```
+
+3. In Supabase, enable the `pg_cron` and `pg_net` extensions. In the SQL Editor, store the project URL and the same cron secret using `vault.create_secret`:
+
+   ```sql
+   select vault.create_secret('https://<project-ref>.supabase.co', 'daymark_supabase_url');
+   select vault.create_secret('<TASK_PUSH_CRON_SECRET>', 'task_push_cron_secret');
+   ```
+
+4. Schedule the dispatcher to run once a minute:
+
+   ```sql
+   select cron.schedule(
+     'task-push-dispatch-every-minute',
+     '* * * * *',
+     $$
+     select net.http_post(
+       url := (select decrypted_secret from vault.decrypted_secrets where name = 'daymark_supabase_url') || '/functions/v1/task-push-dispatch',
+       headers := jsonb_build_object(
+         'Content-Type', 'application/json',
+         'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'task_push_cron_secret')
+       ),
+       body := '{}'::jsonb
+     );
+     $$
+   );
+   ```
+
+5. Restart the app, sign in over HTTPS (or localhost), and click the bell to enable notifications. Browser permission is required. Do not put a VAPID private key, cron secret, or Supabase service-role key in the browser environment.
 
 ## Build
 
