@@ -235,19 +235,31 @@ a { color: inherit; text-decoration: none; }
   .topbar { height: auto; min-height: 56px; padding: 8px 18px; flex-wrap: wrap; gap: 7px; }
   .mobile-brand { width: 100%; display: flex; align-items: center; justify-content: space-between; }
   .mobile-brand .brand { font-size: 17px; }.mobile-brand .brand-mark { width: 27px; height: 27px; }
+  .mobile-actions { gap: 5px; }
+  .mobile-actions .icon-button, .topbar-actions .icon-button { width: 38px; height: 38px; }
   .breadcrumb { padding: 3px 0 5px; }.topbar-actions { margin-left: auto; gap: 8px; }.topbar-date { font-size: 10px; }
-  .page-content { padding: 28px 17px 45px; }
+  .page-content { min-width: 0; padding: 28px 17px calc(45px + env(safe-area-inset-bottom)); }
+  .main-content, .app-shell { min-width: 0; }
   .welcome-row { align-items: flex-start; flex-direction: column; gap: 17px; margin-bottom: 24px; }
   .welcome-row h1 { max-width: 390px; font-size: 25px; }.welcome-row p { line-height: 1.6; }
   .add-task-button { min-height: 38px; }
   .toolbar { gap: 9px; margin-bottom: 22px; }.search-box { order: 0; flex: 1 1 100%; }.search-box kbd { display: none; }
   .priority-select { flex: 1; justify-content: center; }.priority-select select { max-width: unset; }
   .task-card { gap: 9px; padding: 11px 9px; }.priority-pill { min-width: unset; font-size: 0; }.priority-pill i { width: 7px; height: 7px; }
+  .subtask-task-card .priority-pill { min-width: 0; }
   .delete-task { opacity: 1; width: 22px; }
   .task-description { max-width: 60vw; }
   .calendar-heading { padding: 15px; }.calendar-days { padding: 0 5px 8px; }.calendar-weekdays { padding: 0 5px; }
   .calendar-cell { min-height: 78px; padding: 5px 3px; }.calendar-day-number { width: 20px; height: 20px; font-size: 9px; }
   .calendar-day-heading button { display: none; }.calendar-task { padding: 3px 2px; font-size: 8px; }
+  .form-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .modal-backdrop { padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
+  .task-modal {
+    max-height: min(90dvh, calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom))));
+    padding: 20px;
+  }
+  .modal-actions { flex-wrap: wrap; }
+  .week-calendar-scroll { -webkit-overflow-scrolling: touch; }
   .setup-screen, .auth-screen { padding: 23px 20px; }.setup-card { margin: auto 0; padding: 30px 23px; }.setup-card h1 { font-size: 29px; }
   .auth-layout { display: flex; flex-direction: column; align-items: stretch; gap: 25px; padding: 38px 0; }
   .auth-copy h1 { margin: 10px 0; font-size: 39px; }.auth-copy > p { margin: 12px 0; font-size: 13px; }
@@ -1174,7 +1186,7 @@ a { color: inherit; text-decoration: none; }
   .focus-timer-buttons { justify-content: flex-end; }
   .focus-nudge { font-size: 7px; }
   .focus-task-actions { margin-top: 8px; }
-  .task-focus-button { width: 29px; padding: 0; }
+  .task-focus-button { width: 29px; flex-basis: 29px; padding: 0; }
 }
 
 .study-planner { width: min(1120px, 100%); margin: 0 auto; padding: 4px 0 42px; color: var(--ink); }
@@ -1393,6 +1405,7 @@ a { color: inherit; text-decoration: none; }
   .sp-heading-actions .button { flex: 1; }
   .sp-nav { margin-right: -6px; }
   .sp-section { padding: 12px; }
+  .sp-quick-add { grid-template-columns: minmax(0, 1fr) auto; }
   .sp-section-heading { align-items: flex-start; flex-direction: column; }
   .sp-search { width: 100%; min-width: 0; }
   .sp-queue-card { align-items: flex-start; flex-wrap: wrap; }
@@ -1404,6 +1417,10 @@ a { color: inherit; text-decoration: none; }
   .sp-week-controls { align-self: flex-end; }
   .sp-calendar-legend { gap: 9px; padding: 10px 14px; }
   .sp-subject-identity { grid-template-columns: 1fr; gap: 13px; }
+  .sp-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .sp-modal-actions { flex-wrap: wrap; }
+  .sp-modal-backdrop { padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); place-items: start center; }
+  .sp-modal { max-height: min(92dvh, calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)))); }
   .sp-review-summary { grid-template-columns: repeat(2, 1fr); }
   .sp-insights { grid-template-columns: 1fr 1fr; }
   .sp-progress-row { grid-template-columns: 80px minmax(30px, 1fr) 70px; gap: 6px; font-size: 8px; }
@@ -1412,6 +1429,8 @@ a { color: inherit; text-decoration: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .study-planner *, .study-planner *::before, .study-planner *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+@media (max-width: 680px) {
   .task-focus-spacer { width: 29px; flex-basis: 29px; }
   .task-focus-button span { display: none; }
   .my-day-task-focus { width: 27px !important; flex-basis: 27px !important; padding: 0 !important; justify-content: center; }
@@ -1420,4 +1439,32 @@ a { color: inherit; text-decoration: none; }
   .delete-task { flex-basis: 22px; }
   .task-card { gap: 7px; }
   .task-main { flex: 1; }
+}
+@media (max-width: 360px) {
+  .topbar { padding-inline: 14px; }
+  .page-content { padding-inline: 14px; }
+  .period-cards { gap: 5px; }
+  .period-card { padding-inline: 6px; }
+  .task-card { gap: 5px; padding: 10px 7px; }
+  .task-focus-button, .task-focus-spacer { width: 26px; flex-basis: 26px; }
+  .task-delete-spacer, .delete-task { width: 20px; flex-basis: 20px; }
+  .delete-task { height: 24px; }
+  .my-day-overview { grid-template-columns: 58px minmax(0, 1fr); gap: 9px; padding: 12px; }
+  .my-day-progress-visual { width: 56px; height: 56px; }
+  .study-stat-card { padding: 7px; }
+  .discipline-stat-card { padding: 8px; }
+  .sp-quick-add { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .sp-quick-add .button { width: 100%; }
+  .task-modal { padding: 16px; }
+  .sp-modal { padding: 14px; }
+  .setup-screen, .auth-screen { padding-inline: 16px; }
+  .setup-card { padding: 24px 17px; }
+  .auth-card { padding: 20px 16px; }
+}
+@media (max-width: 320px) {
+  body { min-width: 0; }
+  .mobile-actions .icon-button, .topbar-actions .icon-button { width: 34px; height: 34px; }
+  .mobile-actions { gap: 4px; }
+  .mobile-brand .brand { gap: 7px; font-size: 16px; }
+  .mobile-brand .brand-mark { width: 25px; height: 25px; }
 }
