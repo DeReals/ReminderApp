@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { CalendarDays, CreditCard, Paperclip, Pencil, Plus, Tags, Trash2, Wallet, X } from 'lucide-react'
+import { CalendarDays, CreditCard, Paperclip, Pencil, Plus, Search, Tags, Trash2, Wallet, X } from 'lucide-react'
 import {
   calculateAccountBalances,
   calculateMonthlyTotals,
@@ -16,6 +16,7 @@ import {
 } from './money'
 import PlanningPanel from './PlanningPanel'
 import DebtPlanner from './DebtPlanner'
+import FinanceInsights from './FinanceInsights'
 
 type Account = MoneyAccount & {
   user_id: string
@@ -26,6 +27,8 @@ type Account = MoneyAccount & {
   promotional_rate_bps: number | null
   promo_expiry_date: string | null
   minimum_payment_cents: number
+  payment_due_day: number | null
+  payment_account_id: string | null
 }
 type Category = { id: string; user_id: string; name: string; kind: 'income' | 'expense'; parent_id: string | null }
 type SplitDraft = { category_id: string; amount: string }
@@ -37,6 +40,8 @@ type Transaction = MoneyTransaction & {
   tags: string[]
   split_lines: TransactionSplit[]
   receipt_path: string | null
+  recurring_template_id: string | null
+  recurring_occurrence_date: string | null
 }
 type TransactionDraft = {
   kind: 'income' | 'expense' | 'transfer'
@@ -100,13 +105,36 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
   const [editingAccount, setEditingAccount] = useState<Account | null>(null)
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [transactionSearch, setTransactionSearch] = useState('')
+  const [transactionFromDate, setTransactionFromDate] = useState('')
+  const [transactionToDate, setTransactionToDate] = useState('')
+  const [transactionMinAmount, setTransactionMinAmount] = useState('')
+  const [transactionMaxAmount, setTransactionMaxAmount] = useState('')
+  const [transactionCategory, setTransactionCategory] = useState('')
+  const [transactionAccount, setTransactionAccount] = useState('')
 
   async function loadFinanceData() {
     setLoading(true)
+    const loadTransactions = async () => {
+      const allTransactions: Transaction[] = []
+      const pageSize = 1000
+      for (let offset = 0; ; offset += pageSize) {
+        const page = await client.from('finance_transactions')
+          .select('*')
+          .order('transaction_date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
+          .range(offset, offset + pageSize - 1)
+        if (page.error) return { data: null, error: page.error }
+        allTransactions.push(...page.data as Transaction[])
+        if (page.data.length < pageSize) break
+      }
+      return { data: allTransactions, error: null }
+    }
     const [accountResult, categoryResult, transactionResult] = await Promise.all([
       client.from('finance_accounts').select('*').order('created_at'),
       client.from('finance_categories').select('*').order('name'),
-      client.from('finance_transactions').select('*').order('transaction_date', { ascending: false }).order('created_at', { ascending: false }),
+      loadTransactions(),
     ])
     if (accountResult.error) setError(`Could not load accounts: ${accountResult.error.message}`)
     else setAccounts(accountResult.data as Account[])
@@ -119,7 +147,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
       else setCategories(data as Category[])
     } else setCategories(categoryResult.data as Category[])
     if (transactionResult.error) setError(`Could not load transactions: ${transactionResult.error.message}`)
-    else setTransactions(transactionResult.data as Transaction[])
+    else setTransactions(transactionResult.data)
     setLoading(false)
   }
 
@@ -136,6 +164,38 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
   const monthlyTotals = calculateMonthlyTotals(transactions, thisMonth)
   const categoryById = useMemo(() => new Map(categories.map((category) => [category.id, category])), [categories])
   const accountById = useMemo(() => new Map(accounts.map((account) => [account.id, account])), [accounts])
+  const hasTransactionFilters = Boolean(
+    transactionSearch.trim() || transactionFromDate || transactionToDate
+    || transactionMinAmount || transactionMaxAmount || transactionCategory || transactionAccount,
+  )
+  const visibleTransactions = useMemo(() => {
+    const search = transactionSearch.trim().toLowerCase()
+    const minAmount = transactionMinAmount.trim() ? parseMoneyInput(transactionMinAmount) : null
+    const maxAmount = transactionMaxAmount.trim() ? parseMoneyInput(transactionMaxAmount) : null
+    const invalidAmountRange = (transactionMinAmount.trim() && minAmount === null)
+      || (transactionMaxAmount.trim() && maxAmount === null)
+      || (minAmount !== null && maxAmount !== null && minAmount > maxAmount)
+    if (invalidAmountRange) return []
+    return transactions.filter((transaction) => {
+      const accountMatch = !transactionAccount
+        || transaction.account_id === transactionAccount
+        || transaction.transfer_account_id === transactionAccount
+      const categoryMatch = !transactionCategory
+        || (transactionCategory === 'uncategorized'
+          ? transaction.kind !== 'transfer' && !transaction.category_id && transaction.split_lines.length === 0
+          : transaction.category_id === transactionCategory
+            || transaction.split_lines.some((split) => split.category_id === transactionCategory))
+      const searchable = `${transaction.notes} ${transaction.tags.join(' ')}`.toLowerCase()
+      return accountMatch
+        && categoryMatch
+        && (!search || searchable.includes(search))
+        && (!transactionFromDate || transaction.transaction_date >= transactionFromDate)
+        && (!transactionToDate || transaction.transaction_date <= transactionToDate)
+        && (minAmount === null || transaction.amount_cents >= minAmount)
+        && (maxAmount === null || transaction.amount_cents <= maxAmount)
+    })
+  }, [transactions, transactionSearch, transactionFromDate, transactionToDate, transactionMinAmount, transactionMaxAmount, transactionCategory, transactionAccount])
+  const displayedTransactions = hasTransactionFilters ? visibleTransactions : visibleTransactions.slice(0, 12)
 
   function openNewTransaction() {
     setEditingTransaction(null)
@@ -211,6 +271,8 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
       notes: transactionDraft.notes.trim(),
       tags: [...new Set(transactionDraft.tags.split(',').map((tag) => tag.trim()).filter(Boolean))],
       split_lines: splitLines,
+      recurring_template_id: editingTransaction?.recurring_template_id ?? null,
+      recurring_occurrence_date: editingTransaction?.recurring_occurrence_date ?? null,
     }
     const result = editingTransaction
       ? await client.from('finance_transactions').update(payload).eq('id', editingTransaction.id).select('id').single()
@@ -316,6 +378,13 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         transactions={transactions}
         onTransactionsChanged={loadFinanceData}
       />
+      <FinanceInsights
+        client={client}
+        accounts={accounts}
+        categories={categories}
+        transactions={transactions}
+        balances={balances}
+      />
 
       <section className="finance-section">
         <div className="finance-section-heading"><div><span className="eyebrow">OVERVIEW</span><h2>Your accounts</h2></div><span>{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</span></div>
@@ -338,12 +407,36 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
       </section>
 
       <section className="finance-section finance-transactions-section">
-        <div className="finance-section-heading"><div><span className="eyebrow">ACTIVITY</span><h2>Recent transactions</h2></div><span>Latest entries</span></div>
-        {loading ? <div className="loading-state"><span className="loader" /> Loading transactions…</div> : transactions.length ? (
+        <div className="finance-section-heading"><div><span className="eyebrow">ACTIVITY</span><h2>{hasTransactionFilters ? 'Transaction search' : 'Recent transactions'}</h2></div><span>{hasTransactionFilters ? `${visibleTransactions.length} matches in all history` : 'Latest entries'}</span></div>
+        <div className="finance-search-grid">
+          <label className="finance-search-text"><Search size={15} /><input value={transactionSearch} onChange={(event) => setTransactionSearch(event.target.value)} placeholder="Merchant, notes, or tag" aria-label="Search merchant, notes, or tag" /></label>
+          <label><span>From</span><input type="date" value={transactionFromDate} onChange={(event) => setTransactionFromDate(event.target.value)} aria-label="From date" /></label>
+          <label><span>To</span><input type="date" value={transactionToDate} onChange={(event) => setTransactionToDate(event.target.value)} aria-label="To date" /></label>
+          <label><span>Min amount</span><input inputMode="decimal" value={transactionMinAmount} onChange={(event) => setTransactionMinAmount(event.target.value)} placeholder="0.00" aria-label="Minimum amount" /></label>
+          <label><span>Max amount</span><input inputMode="decimal" value={transactionMaxAmount} onChange={(event) => setTransactionMaxAmount(event.target.value)} placeholder="0.00" aria-label="Maximum amount" /></label>
+          <label><span>Category</span><select value={transactionCategory} onChange={(event) => setTransactionCategory(event.target.value)}><option value="">All categories</option><option value="uncategorized">Uncategorized</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label><span>Account</span><select value={transactionAccount} onChange={(event) => setTransactionAccount(event.target.value)}><option value="">All accounts</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
+          {hasTransactionFilters && <button className="finance-search-clear" onClick={() => {
+            setTransactionSearch('')
+            setTransactionFromDate('')
+            setTransactionToDate('')
+            setTransactionMinAmount('')
+            setTransactionMaxAmount('')
+            setTransactionCategory('')
+            setTransactionAccount('')
+          }}>Clear filters</button>}
+        </div>
+        {(transactionMinAmount.trim() && parseMoneyInput(transactionMinAmount) === null)
+          || (transactionMaxAmount.trim() && parseMoneyInput(transactionMaxAmount) === null)
+          || (parseMoneyInput(transactionMinAmount) !== null && parseMoneyInput(transactionMaxAmount) !== null
+            && parseMoneyInput(transactionMinAmount)! > parseMoneyInput(transactionMaxAmount)!)
+          ? <p className="finance-search-error">Enter valid amounts with up to two decimals, and make sure minimum is not above maximum.</p>
+          : null}
+        {loading ? <div className="loading-state"><span className="loader" /> Loading transactions…</div> : displayedTransactions.length ? (
           <div className="finance-table-wrap">
             <table className="finance-table">
               <thead><tr><th>Transaction</th><th>Account</th><th>Category</th><th>Date</th><th className="finance-amount-col">Amount</th><th aria-label="Actions" /></tr></thead>
-              <tbody>{transactions.slice(0, 12).map((transaction) => {
+              <tbody>{displayedTransactions.map((transaction) => {
                 const category = categoryById.get(transaction.category_id ?? '')
                 const source = accountById.get(transaction.account_id)
                 const destination = accountById.get(transaction.transfer_account_id ?? '')
@@ -361,9 +454,11 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
               })}</tbody>
             </table>
           </div>
-        ) : (
+        ) : hasTransactionFilters ? (
+          <div className="finance-empty finance-empty-compact"><span className="finance-empty-icon"><Search size={20} /></span><strong>No matching transactions</strong><p>Try changing or clearing the search filters.</p></div>
+        ) : transactions.length === 0 ? (
           <div className="finance-empty finance-empty-compact"><span className="finance-empty-icon"><CalendarDays size={20} /></span><strong>No transactions yet</strong><p>Add your first entry to start tracking income, spending, or transfers between your accounts.</p><button className="button button-primary" onClick={openNewTransaction} disabled={accounts.length === 0}><Plus size={16} /> Add a transaction</button></div>
-        )}
+        ) : null}
       </section>
 
       <DebtPlanner
@@ -382,6 +477,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         client={client}
         userId={userId}
         account={editingAccount}
+        accounts={accounts}
         onClose={() => { setAccountDialogOpen(false); setEditingAccount(null) }}
         onError={setError}
         onSaved={async () => { setAccountDialogOpen(false); setEditingAccount(null); await loadFinanceData() }}
@@ -431,10 +527,11 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
   )
 }
 
-function AccountDialog({ client, userId, account, onClose, onError, onSaved }: {
+function AccountDialog({ client, userId, account, accounts, onClose, onError, onSaved }: {
   client: SupabaseClient
   userId: string
   account: Account | null
+  accounts: Account[]
   onClose: () => void
   onError: (message: string) => void
   onSaved: () => Promise<void>
@@ -447,6 +544,8 @@ function AccountDialog({ client, userId, account, onClose, onError, onSaved }: {
   const [creditLimit, setCreditLimit] = useState(account?.credit_limit_cents ? (account.credit_limit_cents / 100).toFixed(2) : '')
   const [promotionalApr, setPromotionalApr] = useState(account?.promotional_rate_bps === null || account?.promotional_rate_bps === undefined ? '' : (account.promotional_rate_bps / 100).toFixed(2))
   const [promoExpiryDate, setPromoExpiryDate] = useState(account?.promo_expiry_date ?? '')
+  const [paymentDueDay, setPaymentDueDay] = useState(account?.payment_due_day?.toString() ?? '')
+  const [paymentAccountId, setPaymentAccountId] = useState(account?.payment_account_id ?? '')
   const [saving, setSaving] = useState(false)
 
   async function submit(event: FormEvent) {
@@ -460,6 +559,7 @@ function AccountDialog({ client, userId, account, onClose, onError, onSaved }: {
     const minimumCents = minimum.trim() ? parseMoneyInput(minimum) : 0
     const limitCents = creditLimit.trim() ? parseMoneyInput(creditLimit) : null
     const promoRateBps = promotionalApr.trim() ? parseMoneyInput(promotionalApr) : null
+    const liability = kind === 'credit_card' || kind === 'loan'
     if (rateBps === null || rateBps > 100000 || minimumCents === null || minimumCents < 0
       || (kind === 'credit_card' && creditLimit.trim() && (limitCents === null || limitCents < 0))) {
       onError('Enter valid interest, minimum payment, and credit limit values.')
@@ -473,14 +573,23 @@ function AccountDialog({ client, userId, account, onClose, onError, onSaved }: {
       onError('Enter both a promotional APR and its expiry date, or leave both blank.')
       return
     }
+    const dueDay = paymentDueDay.trim() ? Number(paymentDueDay) : null
+    const liquidAccounts = accounts.filter((entry) => ['checking', 'savings', 'cash'].includes(entry.kind))
+    if (liability && ((paymentDueDay.trim() && (!Number.isInteger(dueDay) || (dueDay ?? 0) < 1 || (dueDay ?? 0) > 31))
+      || (paymentAccountId && !liquidAccounts.some((entry) => entry.id === paymentAccountId))
+      || (!paymentDueDay.trim() && paymentAccountId))) {
+      onError('Enter a due day from 1 to 31, and choose a liquid payment account only when a due day is set.')
+      return
+    }
     setSaving(true)
-    const liability = kind === 'credit_card' || kind === 'loan'
     const debtTerms = {
       interest_rate_bps: liability ? rateBps : 0,
       minimum_payment_cents: liability ? minimumCents : 0,
       credit_limit_cents: kind === 'credit_card' ? limitCents : null,
       promotional_rate_bps: liability ? promoRateBps : null,
       promo_expiry_date: liability && promoRateBps !== null ? promoExpiryDate : null,
+      payment_due_day: liability ? dueDay : null,
+      payment_account_id: liability ? paymentAccountId || null : null,
     }
     const { error } = account
       ? await client.from('finance_accounts').update({ name: name.trim(), ...debtTerms }).eq('id', account.id)
@@ -506,6 +615,8 @@ function AccountDialog({ client, userId, account, onClose, onError, onSaved }: {
         <div className="form-row"><label>APR (%)<input inputMode="decimal" value={apr} onChange={(event) => setApr(event.target.value)} placeholder="0.00" required /></label><label>Minimum payment<input inputMode="decimal" value={minimum} onChange={(event) => setMinimum(event.target.value)} placeholder="0.00" required /></label></div>
         {kind === 'credit_card' && <label>Credit limit <span className="optional-label">OPTIONAL</span><input inputMode="decimal" value={creditLimit} onChange={(event) => setCreditLimit(event.target.value)} placeholder="0.00" /></label>}
         <div className="form-row"><label>Promotional APR (%) <span className="optional-label">OPTIONAL</span><input inputMode="decimal" value={promotionalApr} onChange={(event) => setPromotionalApr(event.target.value)} placeholder="0.00" /></label><label>Promo expires <span className="optional-label">OPTIONAL</span><input type="date" value={promoExpiryDate} onChange={(event) => setPromoExpiryDate(event.target.value)} /></label></div>
+        <div className="form-row"><label>Payment due day <span className="optional-label">OPTIONAL</span><input type="number" min="1" max="31" value={paymentDueDay} onChange={(event) => setPaymentDueDay(event.target.value)} placeholder="1–31" /></label><label>Paid from <span className="optional-label">OPTIONAL</span><select value={paymentAccountId} onChange={(event) => setPaymentAccountId(event.target.value)}><option value="">Choose account</option>{accounts.filter((entry) => ['checking', 'savings', 'cash'].includes(entry.kind)).map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label></div>
+        <p className="finance-help">A due day includes minimums in safe-to-spend. Choose a payment account to also include the cash outflow in balance forecasts.</p>
       </>}
       <p className="finance-help">{account ? 'Editing account terms does not change its recorded balance.' : 'Credit card and loan balances are subtracted from net worth automatically.'}</p>
       <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save account'}</button></div>
