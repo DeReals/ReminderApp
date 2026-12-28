@@ -150,6 +150,7 @@ type View = 'list' | 'calendar'
 type Filter = 'all' | 'today' | 'week' | 'month' | 'completed'
 type DashboardMode = 'today' | 'tasks' | 'study' | 'discipline' | 'finance'
 type DayTaskItem = { task: Task; subtask: TaskSubtask | null }
+const completedTasksPageSize = 10
 type DisciplineSchedule = {
   id: string
   habit_id: string
@@ -179,6 +180,7 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
   const [error, setError] = useState('')
   const [mode, setMode] = useState<DashboardMode>('today')
   const [filter, setFilter] = useState<Filter>('all')
+  const [completedVisibleCount, setCompletedVisibleCount] = useState(completedTasksPageSize)
   const [priorityFilter, setPriorityFilter] = useState<'all' | Priority>('all')
   const [view, setView] = useState<View>('list')
   const [query, setQuery] = useState('')
@@ -634,10 +636,19 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
       matchesStatus(subtask.completed_at)
       && matchesDate(subtask.due_at ?? task.due_at)
       && (parentMatchesSearch || subtask.title.toLowerCase().includes(search)))
-      .sort((a, b) => compareDueAt(a.due_at ?? task.due_at, b.due_at ?? task.due_at))
+      .sort((a, b) => filter === 'completed'
+        ? (b.completed_at ?? '').localeCompare(a.completed_at ?? '')
+        : compareDueAt(a.due_at ?? task.due_at, b.due_at ?? task.due_at))
     const parentMatches = matchesStatus(task.completed_at) && matchesDate(task.due_at) && parentMatchesSearch
     return parentMatches || visibleSubtasks.length > 0 ? [{ ...task, subtasks: visibleSubtasks }] : []
-  }).sort((a, b) => compareDueAt(a.due_at, b.due_at)), [tasks, filter, priorityFilter, query, todayKey, weekStartKey, weekEndKey, monthStartKey, monthEndKey])
+  }).sort((a, b) => filter === 'completed'
+    ? latestCompletionTime(b) - latestCompletionTime(a)
+    : compareDueAt(a.due_at, b.due_at)), [tasks, filter, priorityFilter, query, todayKey, weekStartKey, weekEndKey, monthStartKey, monthEndKey])
+
+  useEffect(() => {
+    setCompletedVisibleCount(completedTasksPageSize)
+  }, [filter, priorityFilter, query])
+  const visibleTasks = filter === 'completed' ? filteredTasks.slice(0, completedVisibleCount) : filteredTasks
 
   const pendingCount = tasks.filter((task) => !task.completed_at).length
   const openTasks = tasks.filter((task) => !task.completed_at)
@@ -1088,7 +1099,7 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
             />
             : loading
               ? <div className="loading-state"><span className="loader" /> Gathering your tasks…</div>
-              : <TaskList tasks={filteredTasks} filter={filter} onToggle={toggleTask} onToggleSubtask={toggleSubtask} onEdit={(task) => { setEditing(task); setDialogOpen(true) }} onDelete={deleteTask} onFocus={selectFocusTask} busyId={busyId} onAdd={() => openNewTask()} />}
+              : <TaskList tasks={visibleTasks} filter={filter} hasMoreCompleted={filter === 'completed' && visibleTasks.length < filteredTasks.length} onLoadMoreCompleted={() => setCompletedVisibleCount((count) => count + completedTasksPageSize)} onToggle={toggleTask} onToggleSubtask={toggleSubtask} onEdit={(task) => { setEditing(task); setDialogOpen(true) }} onDelete={deleteTask} onFocus={selectFocusTask} busyId={busyId} onAdd={() => openNewTask()} />}
           </>}
         </section>
       </main>
@@ -1450,6 +1461,13 @@ function compareDueAt(a: string | null, b: string | null) {
   if (!a) return b ? 1 : 0
   if (!b) return -1
   return new Date(a).getTime() - new Date(b).getTime()
+}
+
+function latestCompletionTime(task: Task) {
+  return Math.max(0, ...[task.completed_at, ...task.subtasks.map((subtask) => subtask.completed_at)]
+    .filter((completedAt): completedAt is string => Boolean(completedAt))
+    .map((completedAt) => Date.parse(completedAt))
+    .filter(Number.isFinite))
 }
 
 function isReminderDue(reminder: StudyReminder, now: Date) {
@@ -2059,9 +2077,11 @@ function FocusTimerPanel({ task, duration, remaining, running, phase, breakAvail
   </section>
 }
 
-function TaskList({ tasks, filter, onToggle, onToggleSubtask, onEdit, onDelete, onFocus, busyId, onAdd }: {
+function TaskList({ tasks, filter, hasMoreCompleted, onLoadMoreCompleted, onToggle, onToggleSubtask, onEdit, onDelete, onFocus, busyId, onAdd }: {
   tasks: Task[]
   filter: Filter
+  hasMoreCompleted: boolean
+  onLoadMoreCompleted: () => void
   onToggle: (task: Task) => void
   onToggleSubtask: (task: Task, subtask: TaskSubtask) => void
   onEdit: (task: Task) => void
@@ -2083,6 +2103,7 @@ function TaskList({ tasks, filter, onToggle, onToggleSubtask, onEdit, onDelete, 
       onFocus={onFocus}
       busyId={busyId}
     />
+    {hasMoreCompleted && <div className="task-load-more"><button className="button button-secondary" onClick={onLoadMoreCompleted}>Load more completed tasks</button></div>}
   </div>
 }
 
