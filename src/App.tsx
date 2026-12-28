@@ -26,11 +26,13 @@ import {
   Sparkles,
   Timer,
   X,
+  Wallet,
 } from 'lucide-react'
 import { supabase } from './lib/supabase'
 import { decodeVapidPublicKey, serializePushSubscription } from './lib/webPush'
 import type { DisciplineHabit, DisciplineHabitDraft, DisciplineLog, Priority, StudyReminder, StudyReminderDraft, Task, TaskDraft, TaskSubtask, TaskSubtaskDraft } from './types'
 import { MyDayStudyQueue, StudyPlanner } from './study/StudyPlanner'
+import FinanceDashboard from './finance/FinanceDashboard'
 
 const emptyDraft: TaskDraft = {
   title: '',
@@ -146,7 +148,7 @@ function AuthScreen({ client }: { client: SupabaseClient }) {
 
 type View = 'list' | 'calendar'
 type Filter = 'all' | 'today' | 'week' | 'month' | 'completed'
-type DashboardMode = 'today' | 'tasks' | 'study' | 'discipline'
+type DashboardMode = 'today' | 'tasks' | 'study' | 'discipline' | 'finance'
 type DayTaskItem = { task: Task; subtask: TaskSubtask | null }
 type DisciplineSchedule = {
   id: string
@@ -950,6 +952,7 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
           <button className={mode === 'tasks' && filter === 'completed' ? 'nav-item active' : 'nav-item'} onClick={() => { setMode('tasks'); setFilter('completed') }}><CheckCheck size={18} /><span>Completed</span>{completedCount > 0 && <span className="nav-count">{completedCount}</span>}</button>
           <button className={mode === 'study' ? 'nav-item active' : 'nav-item'} onClick={() => setMode('study')}><BookOpen size={18} /><span>Study planner</span></button>
           <button className={mode === 'discipline' ? 'nav-item active' : 'nav-item'} onClick={() => setMode('discipline')}><ShieldCheck size={18} /><span>Discipline coach</span></button>
+          <button className={mode === 'finance' ? 'nav-item active' : 'nav-item'} onClick={() => setMode('finance')}><Wallet size={18} /><span>Finances</span></button>
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-quote"><Sparkles size={15} /><p>Progress, not perfection. You're doing just fine.</p></div>
@@ -959,15 +962,15 @@ function Dashboard({ client, session }: { client: SupabaseClient; session: Sessi
 
       <main className="main-content">
         <header className="topbar">
-          <div className="mobile-brand"><a className="brand" href="#"><span className="brand-mark"><Check size={18} /></span> daymark</a><div className="mobile-actions"><button aria-label="My day" className={`icon-button ${mode === 'today' ? 'selected' : ''}`} onClick={() => setMode('today')}><CalendarDays size={17} /></button><button aria-label="Study reminders" className={`icon-button ${mode === 'study' ? 'selected' : ''}`} onClick={() => setMode(mode === 'study' ? 'today' : 'study')}><BookOpen size={17} /></button><button aria-label="Discipline coach" className={`icon-button ${mode === 'discipline' ? 'selected' : ''}`} onClick={() => setMode(mode === 'discipline' ? 'today' : 'discipline')}><ShieldCheck size={17} /></button><button aria-label="Sign out" className="icon-button" onClick={() => void client.auth.signOut()}><LogOut size={17} /></button></div></div>
-          <div className="breadcrumb"><span>My space</span><span className="breadcrumb-slash">/</span><strong>{mode === 'study' ? 'Study planner' : mode === 'discipline' ? 'Discipline coach' : mode === 'today' ? 'My day' : view === 'calendar' ? 'Calendar' : filterTitle}</strong></div>
+          <div className="mobile-brand"><a className="brand" href="#"><span className="brand-mark"><Check size={18} /></span> daymark</a><div className="mobile-actions"><button aria-label="My day" className={`icon-button ${mode === 'today' ? 'selected' : ''}`} onClick={() => setMode('today')}><CalendarDays size={17} /></button><button aria-label="Study reminders" className={`icon-button ${mode === 'study' ? 'selected' : ''}`} onClick={() => setMode(mode === 'study' ? 'today' : 'study')}><BookOpen size={17} /></button><button aria-label="Discipline coach" className={`icon-button ${mode === 'discipline' ? 'selected' : ''}`} onClick={() => setMode(mode === 'discipline' ? 'today' : 'discipline')}><ShieldCheck size={17} /></button><button aria-label="Finances" className={`icon-button ${mode === 'finance' ? 'selected' : ''}`} onClick={() => setMode(mode === 'finance' ? 'today' : 'finance')}><Wallet size={17} /></button><button aria-label="Sign out" className="icon-button" onClick={() => void client.auth.signOut()}><LogOut size={17} /></button></div></div>
+          <div className="breadcrumb"><span>My space</span><span className="breadcrumb-slash">/</span><strong>{mode === 'finance' ? 'Finances' : mode === 'study' ? 'Study planner' : mode === 'discipline' ? 'Discipline coach' : mode === 'today' ? 'My day' : view === 'calendar' ? 'Calendar' : filterTitle}</strong></div>
           <div className="topbar-actions"><button aria-label={pushEnabled ? 'Disable task notifications' : 'Enable task notifications'} title={pushEnabled ? 'Disable task notifications' : 'Enable task notifications'} className={`icon-button ${pushEnabled ? 'selected' : ''}`} disabled={pushBusy} onClick={() => void toggleTaskPushNotifications()}>{pushEnabled ? <BellRing size={17} /> : <Bell size={17} />}</button><div className="topbar-date">{fullDate.format(today)}</div></div>
         </header>
 
         <section className="page-content">
           {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error"><X size={16} /></button></div>}
           {disciplineToast && <div className="discipline-toast" role="status">{disciplineToast.message}{disciplineToast.undo && <button onClick={() => { disciplineToast.undo?.(); setDisciplineToast(null) }}>Undo</button>}<button aria-label="Dismiss" onClick={() => setDisciplineToast(null)}><X size={14} /></button></div>}
-          {mode === 'today' ?           <MyDayDashboard
+          {mode === 'finance' ? <FinanceDashboard client={client} userId={session.user.id} /> : mode === 'today' ?           <MyDayDashboard
             client={client}
             userId={session.user.id}
             date={today}
