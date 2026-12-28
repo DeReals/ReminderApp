@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   calculateAccountBalances,
+  calculateAccountBalancesAsOf,
   calculateBudgetSpent,
   calculateInterestCents,
   calculateMonthlyInterestCents,
@@ -40,6 +41,16 @@ describe('finance money calculations', () => {
     ])
     assert.deepEqual([...balances], [['checking', 45000], ['card', -18000]])
     assert.equal(calculateNetWorth(balances.values()), 27000)
+  })
+
+  it('keeps future-dated transactions out of current account balances', () => {
+    const accounts = [{ id: 'checking', kind: 'checking' as const, opening_balance_cents: 50000 }]
+    const transactions: MoneyTransaction[] = [
+      { kind: 'expense', account_id: 'checking', transfer_account_id: null, amount_cents: 10000, transaction_date: '2026-12-20' },
+      { kind: 'expense', account_id: 'checking', transfer_account_id: null, amount_cents: 5000, transaction_date: '2026-12-30' },
+    ]
+    assert.equal(calculateAccountBalances(accounts, transactions).get('checking'), 35000)
+    assert.equal(calculateAccountBalancesAsOf(accounts, transactions, '2026-12-27').get('checking'), 40000)
   })
 
   it('does not count transfers in monthly income or expense totals', () => {

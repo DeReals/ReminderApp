@@ -79,9 +79,13 @@ export default function FinanceInsights({ client, accounts, categories, transact
 
   const today = localDateKey()
   const month = today.slice(0, 7)
-  const chartMonths = useMemo(() => buildMonthlyCashFlow(transactions, month, 6), [transactions, month])
-  const categorySpending = useMemo(() => buildCategorySpending(transactions, categories, month), [transactions, categories, month])
-  const alerts = useMemo(() => analyzeSpendingAlerts(transactions, categories, recurring, month), [transactions, categories, recurring, month])
+  const actualTransactions = useMemo(
+    () => transactions.filter((transaction) => transaction.transaction_date <= today),
+    [transactions, today],
+  )
+  const chartMonths = useMemo(() => buildMonthlyCashFlow(actualTransactions, month, 6), [actualTransactions, month])
+  const categorySpending = useMemo(() => buildCategorySpending(actualTransactions, categories, month), [actualTransactions, categories, month])
+  const alerts = useMemo(() => analyzeSpendingAlerts(actualTransactions, categories, recurring, month), [actualTransactions, categories, recurring, month])
   const recurringEvents = useMemo(
     () => buildRecurringEvents(recurring, transactions, today, shiftDate(today, 90)),
     [recurring, transactions, today],

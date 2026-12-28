@@ -106,6 +106,15 @@ export function calculateAccountBalances(
   return balances
 }
 
+export function calculateAccountBalancesAsOf(
+  accounts: MoneyAccount[],
+  transactions: MoneyTransaction[],
+  asOfDate: string,
+): Map<string, number> {
+  return calculateAccountBalances(accounts, transactions.filter((transaction) =>
+    !transaction.transaction_date || transaction.transaction_date <= asOfDate))
+}
+
 export function calculateNetWorth(balances: Iterable<number>): number {
   return [...balances].reduce((total, balance) => addCents(total, balance), 0)
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { CalendarDays, CreditCard, Paperclip, Pencil, Plus, Search, Tags, Trash2, Wallet, X } from 'lucide-react'
 import {
-  calculateAccountBalances,
+  calculateAccountBalancesAsOf,
   calculateMonthlyTotals,
   calculateNetWorth,
   formatMoney,
@@ -17,6 +17,7 @@ import {
 import PlanningPanel from './PlanningPanel'
 import DebtPlanner from './DebtPlanner'
 import FinanceInsights from './FinanceInsights'
+import FinanceGrowth from './FinanceGrowth'
 
 type Account = MoneyAccount & {
   user_id: string
@@ -30,7 +31,7 @@ type Account = MoneyAccount & {
   payment_due_day: number | null
   payment_account_id: string | null
 }
-type Category = { id: string; user_id: string; name: string; kind: 'income' | 'expense'; parent_id: string | null }
+type Category = { id: string; user_id: string; name: string; kind: 'income' | 'expense'; parent_id: string | null; is_essential: boolean }
 type SplitDraft = { category_id: string; amount: string }
 type Transaction = MoneyTransaction & {
   id: string
@@ -155,13 +156,21 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
     void loadFinanceData()
   }, [client, userId])
 
-  const balances = useMemo(() => calculateAccountBalances(accounts, transactions), [accounts, transactions])
+  const asOfDate = todayKey()
+  const settledTransactions = useMemo(
+    () => transactions.filter((transaction) => transaction.transaction_date <= asOfDate),
+    [transactions, asOfDate],
+  )
+  const balances = useMemo(
+    () => calculateAccountBalancesAsOf(accounts, transactions, asOfDate),
+    [accounts, transactions, asOfDate],
+  )
   const netWorth = calculateNetWorth(balances.values())
   const liquidCash = calculateNetWorth(accounts
     .filter((account) => ['checking', 'savings', 'cash'].includes(account.kind))
     .map((account) => balances.get(account.id) ?? 0))
-  const thisMonth = todayKey().slice(0, 7)
-  const monthlyTotals = calculateMonthlyTotals(transactions, thisMonth)
+  const thisMonth = asOfDate.slice(0, 7)
+  const monthlyTotals = calculateMonthlyTotals(settledTransactions, thisMonth)
   const categoryById = useMemo(() => new Map(categories.map((category) => [category.id, category])), [categories])
   const accountById = useMemo(() => new Map(accounts.map((account) => [account.id, account])), [accounts])
   const hasTransactionFilters = Boolean(
@@ -375,7 +384,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         userId={userId}
         accounts={accounts}
         categories={categories}
-        transactions={transactions}
+        transactions={settledTransactions}
         onTransactionsChanged={loadFinanceData}
       />
       <FinanceInsights
@@ -384,6 +393,15 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         categories={categories}
         transactions={transactions}
         balances={balances}
+      />
+      <FinanceGrowth
+        client={client}
+        userId={userId}
+        accounts={accounts}
+        categories={categories}
+        transactions={transactions}
+        balances={balances}
+        onTransactionsChanged={loadFinanceData}
       />
 
       <section className="finance-section">
@@ -466,7 +484,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         userId={userId}
         accounts={accounts}
         balances={balances}
-        transactions={transactions}
+        transactions={settledTransactions}
         onEditAccount={(id) => {
           const account = accounts.find((entry) => entry.id === id)
           if (account) openAccountDialog(account)
@@ -488,6 +506,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         categories={categories}
         onClose={() => setCategoryDialogOpen(false)}
         onError={setError}
+        onCategoryUpdated={loadFinanceData}
         onSaved={async () => { setCategoryDialogOpen(false); await loadFinanceData() }}
       />}
       {transactionDraft && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setTransactionDraft(null) }}>
@@ -624,18 +643,32 @@ function AccountDialog({ client, userId, account, accounts, onClose, onError, on
   </div>
 }
 
-function CategoryDialog({ client, userId, categories, onClose, onError, onSaved }: {
+function CategoryDialog({ client, userId, categories, onClose, onError, onCategoryUpdated, onSaved }: {
   client: SupabaseClient
   userId: string
   categories: Category[]
   onClose: () => void
   onError: (message: string) => void
+  onCategoryUpdated: () => Promise<void>
   onSaved: () => Promise<void>
 }) {
   const [name, setName] = useState('')
   const [kind, setKind] = useState<'income' | 'expense'>('expense')
   const [parentId, setParentId] = useState('')
+  const [isEssential, setIsEssential] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [updatingCategoryId, setUpdatingCategoryId] = useState('')
+
+  async function toggleEssential(category: Category) {
+    setUpdatingCategoryId(category.id)
+    const { error } = await client.from('finance_categories')
+      .update({ is_essential: !category.is_essential })
+      .eq('id', category.id)
+      .eq('user_id', userId)
+    setUpdatingCategoryId('')
+    if (error) onError(`Could not update essential category: ${error.message}`)
+    else await onCategoryUpdated()
+  }
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -645,6 +678,7 @@ function CategoryDialog({ client, userId, categories, onClose, onError, onSaved 
       name: name.trim(),
       kind,
       parent_id: parentId || null,
+      is_essential: kind === 'expense' && isEssential,
     })
     setSaving(false)
     if (error) onError(`Could not create category: ${error.message}`)
@@ -654,12 +688,13 @@ function CategoryDialog({ client, userId, categories, onClose, onError, onSaved 
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <form className="task-modal finance-modal" onSubmit={(event) => void submit(event)}>
       <div className="modal-heading"><div><span className="eyebrow">CUSTOMIZE</span><h2>Categories</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={17} /></button></div>
-      <div className="finance-category-list">{categories.map((category) => <div key={category.id}><span>{category.parent_id ? '↳ ' : ''}{category.name}</span><small>{category.kind}</small></div>)}</div>
+      <div className="finance-category-list">{categories.map((category) => <div key={category.id}><span>{category.parent_id ? '↳ ' : ''}{category.name}</span><small>{category.kind}{category.is_essential ? ' · essential' : ''}</small>{category.kind === 'expense' && <button type="button" className={`essential-category-toggle ${category.is_essential ? 'selected' : ''}`} onClick={() => void toggleEssential(category)} disabled={saving || Boolean(updatingCategoryId)}>{updatingCategoryId === category.id ? 'Saving…' : category.is_essential ? 'Essential' : 'Mark essential'}</button>}</div>)}</div>
       <label>New category or subcategory<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Pet care" maxLength={60} required /></label>
       <div className="form-row">
-        <label>Type<select value={kind} onChange={(event) => { setKind(event.target.value as 'income' | 'expense'); setParentId('') }}><option value="expense">Expense</option><option value="income">Income</option></select></label>
+        <label>Type<select value={kind} onChange={(event) => { const nextKind = event.target.value as 'income' | 'expense'; setKind(nextKind); setParentId(''); if (nextKind === 'income') setIsEssential(false) }}><option value="expense">Expense</option><option value="income">Income</option></select></label>
         <label>Parent <span className="optional-label">OPTIONAL</span><select value={parentId} onChange={(event) => setParentId(event.target.value)}><option value="">No parent</option>{categories.filter((category) => category.kind === kind && !category.parent_id).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
       </div>
+      {kind === 'expense' && <label className="finance-essential-checkbox"><input type="checkbox" checked={isEssential} onChange={(event) => setIsEssential(event.target.checked)} /> Include in essential expense average</label>}
       <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Close</button><button className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Add category'}</button></div>
     </form>
   </div>
