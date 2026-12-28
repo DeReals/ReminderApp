@@ -1523,6 +1523,8 @@ a { color: inherit; text-decoration: none; }
 .finance-summary-card > svg { position: absolute; top: 16px; right: 16px; color: #90aa95; }
 .finance-summary-card.finance-net-worth { border-color: #dce8dd; background: #f5f8f4; }
 .finance-positive { color: #3c7753 !important; }
+.finance-delete-button { margin-right: auto; border-color: #efd8d5; color: #a54f48; }
+.finance-delete-button:hover:not(:disabled) { border-color: #e5bdb7; background: #fff7f6; color: #9d4038; }
 .finance-section { min-width: 0; }
 .finance-section-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .finance-section-heading h2 { margin: 6px 0 0; font: 700 18px Manrope, sans-serif; letter-spacing: -.5px; }

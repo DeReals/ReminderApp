@@ -566,6 +566,7 @@ function AccountDialog({ client, userId, account, accounts, onClose, onError, on
   const [paymentDueDay, setPaymentDueDay] = useState(account?.payment_due_day?.toString() ?? '')
   const [paymentAccountId, setPaymentAccountId] = useState(account?.payment_account_id ?? '')
   const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -624,9 +625,25 @@ function AccountDialog({ client, userId, account, accounts, onClose, onError, on
     else await onSaved()
   }
 
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}>
+  async function deleteAccount() {
+    if (!account || !window.confirm(`Delete "${account.name}"? Its savings sweep rules will also be deleted. Transactions and recurring items linked to this account must be deleted first.`)) return
+    setDeleting(true)
+    const { data, error } = await client.from('finance_accounts')
+      .delete()
+      .eq('id', account.id)
+      .eq('user_id', userId)
+      .select('id')
+      .maybeSingle()
+    setDeleting(false)
+    if (error) onError(`Could not delete account: ${error.message}`)
+    else if (!data) onError('Could not delete account: it was not found or you do not have permission.')
+    else await onSaved()
+  }
+
+  const busy = saving || deleting
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
     <form className="task-modal finance-modal" onSubmit={(event) => void submit(event)}>
-      <div className="modal-heading"><div><span className="eyebrow">ACCOUNT</span><h2>{account ? 'Edit account' : 'Add an account'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={17} /></button></div>
+      <div className="modal-heading"><div><span className="eyebrow">ACCOUNT</span><h2>{account ? 'Edit account' : 'Add an account'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog" disabled={busy}><X size={17} /></button></div>
       <label>Account name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Everyday checking" maxLength={80} required /></label>
       <label>Account type<select value={kind} disabled={Boolean(account)} onChange={(event) => setKind(event.target.value as AccountKind)}>{accountKinds.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label>
       {!account && <label>{kind === 'loan' || kind === 'credit_card' ? 'Current balance owed' : 'Current balance'}<input inputMode="decimal" value={balance} onChange={(event) => setBalance(event.target.value)} placeholder="0.00" required /></label>}
@@ -638,7 +655,10 @@ function AccountDialog({ client, userId, account, accounts, onClose, onError, on
         <p className="finance-help">A due day includes minimums in safe-to-spend. Choose a payment account to also include the cash outflow in balance forecasts.</p>
       </>}
       <p className="finance-help">{account ? 'Editing account terms does not change its recorded balance.' : 'Credit card and loan balances are subtracted from net worth automatically.'}</p>
-      <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save account'}</button></div>
+      <div className="modal-actions">
+        {account && <button type="button" className="button button-secondary finance-delete-button" onClick={() => void deleteAccount()} disabled={busy}><Trash2 size={14} />{deleting ? 'Deleting…' : 'Delete account'}</button>}
+        <button type="button" className="button button-secondary" onClick={onClose} disabled={busy}>Cancel</button><button className="button button-primary" disabled={busy}>{saving ? 'Saving…' : 'Save account'}</button>
+      </div>
     </form>
   </div>
 }
