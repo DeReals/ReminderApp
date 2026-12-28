@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   calculateAccountBalances,
+  calculateBudgetSpent,
+  calculateSavingsGoalProgress,
   calculateMonthlyTotals,
   calculateNetWorth,
+  getBudgetCycle,
+  advanceRecurringDate,
   openingBalanceCents,
   parseMoneyInput,
   validateSplits,
@@ -59,5 +63,41 @@ describe('finance money calculations', () => {
       { category_id: 'food', amount_cents: Number.MAX_SAFE_INTEGER },
       { category_id: 'home', amount_cents: 1 },
     ], Number.MAX_SAFE_INTEGER), false)
+  })
+
+  it('calculates monthly and anchored custom budget cycles', () => {
+    assert.deepEqual(getBudgetCycle('2026-03-05', 'monthly', null, null), {
+      startDate: '2026-03-01',
+      endDate: '2026-04-01',
+    })
+    assert.deepEqual(getBudgetCycle('2026-03-05', 'custom', '2026-02-20', 14), {
+      startDate: '2026-02-20',
+      endDate: '2026-03-06',
+    })
+  })
+
+  it('counts budgeted direct and split expenses, excluding income and out-of-cycle entries', () => {
+    const transactions = [
+      { kind: 'expense' as const, amount_cents: 5000, account_id: 'a', transfer_account_id: null, transaction_date: '2026-03-03', category_id: 'food', split_lines: [] },
+      { kind: 'expense' as const, amount_cents: 4000, account_id: 'a', transfer_account_id: null, transaction_date: '2026-03-04', category_id: null, split_lines: [{ category_id: 'food', amount_cents: 1500 }, { category_id: 'home', amount_cents: 2500 }] },
+      { kind: 'income' as const, amount_cents: 10000, account_id: 'a', transfer_account_id: null, transaction_date: '2026-03-05', category_id: 'food', split_lines: [] },
+      { kind: 'expense' as const, amount_cents: 3000, account_id: 'a', transfer_account_id: null, transaction_date: '2026-04-01', category_id: 'food', split_lines: [] },
+    ]
+    assert.equal(calculateBudgetSpent(transactions, 'food', '2026-03-01', '2026-04-01'), 6500)
+  })
+
+  it('advances weekly, biweekly, and month-end recurring dates without drifting', () => {
+    assert.equal(advanceRecurringDate('2026-02-27', 'weekly'), '2026-03-06')
+    assert.equal(advanceRecurringDate('2026-02-27', 'biweekly'), '2026-03-13')
+    assert.equal(advanceRecurringDate('2026-02-28', 'monthly', 31), '2026-03-31')
+  })
+
+  it('calculates savings goal progress and caps it at the target', () => {
+    assert.deepEqual(calculateSavingsGoalProgress(10000, [2500, 3000]), {
+      savedCents: 5500,
+      remainingCents: 4500,
+      percentage: 55,
+    })
+    assert.equal(calculateSavingsGoalProgress(10000, [12000]).percentage, 100)
   })
 })

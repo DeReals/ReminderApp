@@ -1551,3 +1551,83 @@ a { color: inherit; text-decoration: none; }
   .finance-section-heading h2 { font-size: 16px; }
   .finance-split-row { grid-template-columns: minmax(0, 1fr) 85px 25px; }
 }
+
+.planning-panel { display: grid; gap: 15px; }
+.planning-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.planning-heading h2 { margin: 6px 0 0; font: 700 19px Manrope, sans-serif; letter-spacing: -.5px; }
+.planning-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.planning-actions .button { min-height: 34px; padding-inline: 10px; font-size: 10px; }
+.planning-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; }
+.planning-card { min-width: 0; padding: 17px; border: 1px solid #e9ebe7; border-radius: 10px; background: #fff; }
+.planning-card-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+.planning-card-heading h3 { margin: 5px 0 0; color: #38423a; font: 700 14px Manrope, sans-serif; letter-spacing: -.25px; }
+.planning-card-heading .eyebrow { font-size: 8px; }
+.planning-card-heading .eyebrow svg { width: 12px; height: 12px; }
+.planning-card-heading .icon-button { width: 30px; height: 30px; }
+.planning-loading, .planning-empty { color: #929a94; font-size: 10px; line-height: 1.6; }
+.planning-empty { margin: 4px 0; }
+.budget-list, .recurring-list, .goal-list { display: grid; gap: 13px; }
+.budget-item { padding-bottom: 12px; border-bottom: 1px solid #eff0ed; }
+.budget-item:last-child { padding-bottom: 0; border-bottom: 0; }
+.budget-item-top, .goal-item-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.budget-item-top > div:first-child, .goal-item-header > div { min-width: 0; display: grid; gap: 4px; }
+.budget-item-top strong, .goal-item-header strong { overflow: hidden; color: #465047; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.budget-item-top small, .goal-item-header small { color: #939b95; font-size: 9px; }
+.budget-item-actions { display: flex; gap: 4px; }
+.budget-item-actions .icon-button, .goal-item-header > .icon-button { width: 26px; height: 26px; flex: 0 0 26px; }
+.budget-values, .goal-progress-copy { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 10px 0 7px; }
+.budget-values strong, .goal-progress-copy strong { color: #465047; font-size: 11px; }
+.budget-values strong small, .goal-progress-copy strong small { color: #939b95; font-size: 9px; font-weight: 400; }
+.budget-values > span, .goal-progress-copy > span { color: #939b95; font-size: 9px; white-space: nowrap; }
+.budget-progress, .goal-progress { height: 6px; overflow: hidden; border-radius: 99px; background: #edf0ec; }
+.budget-progress > span, .goal-progress > span { display: block; height: 100%; border-radius: inherit; background: #7eaa86; transition: width .2s ease; }
+.budget-progress.alert > span { background: #d3aa5e; }
+.budget-progress.over > span { background: #c97769; }
+.budget-alert { display: flex; align-items: center; gap: 5px; margin-top: 7px; color: #997331; font-size: 9px; }
+.budget-alert.over { color: #b35349; }
+.recurring-list { gap: 0; }
+.recurring-item { display: flex; align-items: center; gap: 9px; padding: 10px 0; border-bottom: 1px solid #eff0ed; }
+.recurring-item:first-child { padding-top: 0; }
+.recurring-item:last-child { border-bottom: 0; }
+.recurring-item-icon { width: 30px; height: 30px; flex: 0 0 30px; display: grid; place-items: center; border-radius: 8px; background: #f0f3ef; color: #69836e; }
+.recurring-item.due-soon .recurring-item-icon { background: #fbf3e5; color: #a17b39; }
+.recurring-item.is-overdue .recurring-item-icon { background: #fbefed; color: #b35d52; }
+.recurring-item-main { min-width: 0; flex: 1; display: grid; gap: 3px; }
+.recurring-item-main strong { overflow: hidden; color: #465047; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.recurring-item-main span, .recurring-item-main small { color: #969d97; font-size: 8px; }
+.recurring-item.is-overdue .recurring-item-main small { color: #b35d52; }
+.recurring-item-end { display: grid; justify-items: end; gap: 4px; }
+.recurring-item-end > strong { color: #455047; font-size: 10px; }
+.recurring-mark-button { min-height: 24px; padding: 0 7px; border: 1px solid #dfe9df; border-radius: 5px; background: #f4f8f3; color: #4c7756; font-size: 8px; font-weight: 600; cursor: pointer; }
+.recurring-mark-button:disabled { opacity: .6; cursor: wait; }
+.planning-text-button { padding: 0; border: 0; background: transparent; color: #909992; font-size: 8px; cursor: pointer; }
+.planning-text-button:hover { color: #52745b; text-decoration: underline; }
+.inactive-recurring { margin-top: 9px; padding-top: 9px; border-top: 1px solid #eff0ed; }
+.inactive-recurring summary { display: flex; align-items: center; gap: 5px; color: #8d958e; font-size: 9px; cursor: pointer; list-style: none; }
+.inactive-recurring summary::-webkit-details-marker { display: none; }
+.inactive-recurring > div { display: flex; justify-content: space-between; gap: 10px; margin-top: 9px; color: #7d867f; font-size: 9px; }
+.planning-goals-card { grid-column: 1 / -1; }
+.goal-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.goal-item { min-width: 0; padding: 13px; border: 1px solid #eff0ed; border-radius: 8px; background: #fcfcfb; }
+.goal-progress-copy { margin-top: 12px; }
+.goal-progress > span { background: #62866a; }
+.goal-subline { display: flex; justify-content: space-between; gap: 8px; margin-top: 6px; color: #8e978f; font-size: 9px; }
+.goal-subline span { white-space: nowrap; }
+.goal-auto-note { margin-top: 7px; color: #8f988f; font-size: 8px; line-height: 1.5; }
+.goal-contribution-form { display: flex; gap: 6px; margin-top: 10px; }
+.goal-contribution-form input { width: 105px; min-width: 0; min-height: 31px; padding: 6px 8px; border: 1px solid #e5e8e4; border-radius: 6px; background: white; color: var(--ink); font-size: 10px; }
+.goal-contribution-form .button { min-height: 31px; padding: 0 9px; font-size: 9px; }
+.goal-disclaimer { margin: 0; color: #9aa19b; font-size: 8px; }
+
+@media (max-width: 850px) {
+  .planning-grid { grid-template-columns: minmax(0, 1fr); }
+  .planning-goals-card { grid-column: auto; }
+}
+@media (max-width: 680px) {
+  .planning-heading { align-items: flex-start; flex-direction: column; }
+  .planning-heading h2 { font-size: 17px; }
+  .planning-actions { width: 100%; }
+  .planning-actions .button { flex: 1; justify-content: center; padding-inline: 5px; font-size: 9px; }
+  .planning-card { padding: 14px; }
+  .goal-list { grid-template-columns: minmax(0, 1fr); }
+}

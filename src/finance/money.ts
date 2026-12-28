@@ -19,6 +19,15 @@ export type TransactionSplit = {
   amount_cents: number
 }
 
+export type BudgetTransaction = MoneyTransaction & {
+  transaction_date: string
+  category_id: string | null
+  split_lines: TransactionSplit[]
+}
+
+export type BudgetCycle = 'monthly' | 'custom'
+export type RecurrenceCadence = 'weekly' | 'biweekly' | 'monthly'
+
 function addCents(left: number, right: number): number {
   const total = left + right
   if (!Number.isSafeInteger(total)) throw new RangeError('Money total exceeds the safe integer range.')
@@ -104,4 +113,83 @@ export function validateSplits(splits: TransactionSplit[], totalCents: number): 
     if (!Number.isSafeInteger(total)) return false
   }
   return total === totalCents
+}
+
+export function getBudgetCycle(
+  date: string,
+  cycle: BudgetCycle,
+  customStartDate: string | null,
+  customCycleDays: number | null,
+): { startDate: string; endDate: string } {
+  if (cycle === 'monthly') {
+    const [year, month] = date.split('-').map(Number)
+    return {
+      startDate: `${year}-${String(month).padStart(2, '0')}-01`,
+      endDate: new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 10),
+    }
+  }
+  if (!customStartDate || !Number.isInteger(customCycleDays) || (customCycleDays ?? 0) < 1) {
+    throw new RangeError('A custom budget requires a start date and positive cycle length.')
+  }
+  const dayMilliseconds = 24 * 60 * 60 * 1000
+  const dateMilliseconds = Date.parse(`${date}T00:00:00Z`)
+  const startMilliseconds = Date.parse(`${customStartDate}T00:00:00Z`)
+  const offset = Math.floor((dateMilliseconds - startMilliseconds) / dayMilliseconds / customCycleDays!) * customCycleDays!
+  const start = new Date(startMilliseconds + offset * dayMilliseconds)
+  const end = new Date(start.getTime() + customCycleDays! * dayMilliseconds)
+  return { startDate: start.toISOString().slice(0, 10), endDate: end.toISOString().slice(0, 10) }
+}
+
+export function calculateBudgetSpent(
+  transactions: BudgetTransaction[],
+  categoryId: string,
+  startDate: string,
+  endDate: string,
+): number {
+  let spent = 0
+  for (const transaction of transactions) {
+    if (transaction.kind !== 'expense' || transaction.transaction_date < startDate || transaction.transaction_date >= endDate) continue
+    const splitAmount = transaction.split_lines
+      .filter((split) => split.category_id === categoryId)
+      .reduce((total, split) => addCents(total, split.amount_cents), 0)
+    const amount = transaction.split_lines.length
+      ? splitAmount
+      : transaction.category_id === categoryId ? transaction.amount_cents : 0
+    spent = addCents(spent, amount)
+  }
+  return spent
+}
+
+export function advanceRecurringDate(
+  date: string,
+  cadence: RecurrenceCadence,
+  dayOfMonth?: number | null,
+): string {
+  const current = new Date(`${date}T00:00:00Z`)
+  if (cadence === 'weekly' || cadence === 'biweekly') {
+    current.setUTCDate(current.getUTCDate() + (cadence === 'weekly' ? 7 : 14))
+  } else {
+    const desiredDay = dayOfMonth ?? current.getUTCDate()
+    const nextMonth = new Date(Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 1))
+    const lastDay = new Date(Date.UTC(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth() + 1, 0)).getUTCDate()
+    nextMonth.setUTCDate(Math.min(desiredDay, lastDay))
+    return nextMonth.toISOString().slice(0, 10)
+  }
+  return current.toISOString().slice(0, 10)
+}
+
+export function calculateSavingsGoalProgress(targetCents: number, contributionsCents: number[]): {
+  savedCents: number
+  remainingCents: number
+  percentage: number
+} {
+  if (!Number.isSafeInteger(targetCents) || targetCents <= 0) {
+    throw new RangeError('Savings goal targets must be positive integer cents.')
+  }
+  const savedCents = contributionsCents.reduce((total, amount) => addCents(total, amount), 0)
+  return {
+    savedCents,
+    remainingCents: Math.max(0, targetCents - savedCents),
+    percentage: Math.min(100, Math.round((savedCents / targetCents) * 1000) / 10),
+  }
 }

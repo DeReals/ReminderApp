@@ -14,6 +14,7 @@ import {
   type MoneyTransaction,
   type TransactionSplit,
 } from './money'
+import PlanningPanel from './PlanningPanel'
 
 type Account = MoneyAccount & { user_id: string; name: string; created_at: string }
 type Category = { id: string; user_id: string; name: string; kind: 'income' | 'expense'; parent_id: string | null }
@@ -290,6 +291,15 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
           <span>Expenses this month</span><strong>{formatMoney(monthlyTotals.expenseCents)}</strong><small>Transfers excluded</small>
         </article>
       </section>
+
+      <PlanningPanel
+        client={client}
+        userId={userId}
+        accounts={accounts}
+        categories={categories}
+        transactions={transactions}
+        onTransactionsChanged={loadFinanceData}
+      />
 
       <section className="finance-section">
         <div className="finance-section-heading"><div><span className="eyebrow">OVERVIEW</span><h2>Your accounts</h2></div><span>{accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</span></div>
