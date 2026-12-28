@@ -6,7 +6,7 @@ A responsive to-do app built with React, TypeScript, Vite, and Supabase. It incl
 
 1. Create a Supabase project.
 2. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env` from the project's API settings. The existing `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` names are also supported.
-3. In the Supabase SQL Editor, run `20261031000000_create_tasks.sql`, `20261101220000_create_task_subtasks.sql`, `20261031223000_create_study_reminders.sql`, `20261031230000_add_spaced_repetition.sql`, `20261031233000_create_discipline_coach.sql`, `20261031234000_enable_discipline_commitment_delete.sql`, `20261105170000_add_study_reminder_completion.sql`, `20261108205000_add_study_reminder_end_time.sql`, `20261111214000_scope_study_availability_to_current_week.sql`, `20261128083600_harden_discipline_coach.sql`, `20261224000000_add_task_web_push.sql`, `20261227000000_create_personal_finance.sql`, and `20261228000000_add_finance_planning.sql` in that order. The older study-card migration is no longer needed; if you already ran it, its table is left untouched and the app no longer uses it.
+3. In the Supabase SQL Editor, run `20261031000000_create_tasks.sql`, `20261101220000_create_task_subtasks.sql`, `20261031223000_create_study_reminders.sql`, `20261031230000_add_spaced_repetition.sql`, `20261031233000_create_discipline_coach.sql`, `20261031234000_enable_discipline_commitment_delete.sql`, `20261105170000_add_study_reminder_completion.sql`, `20261108205000_add_study_reminder_end_time.sql`, `20261111214000_scope_study_availability_to_current_week.sql`, `20261128083600_harden_discipline_coach.sql`, `20261224000000_add_task_web_push.sql`, `20261227000000_create_personal_finance.sql`, `20261228000000_add_finance_planning.sql`, and `20261229000000_add_debt_planning.sql` in that order. The older study-card migration is no longer needed; if you already ran it, its table is left untouched and the app no longer uses it.
 4. Install dependencies and start the app:
 
    ```sh
@@ -21,6 +21,8 @@ The migrations enable Row Level Security and scope task, study-reminder, and dis
 The finance area provides private accounts, transactions, categories/subcategories, splits, tags, and receipt uploads. Monetary amounts are stored as integer cents; transfers between owned accounts are excluded from income and expense totals. Run the focused money-calculation tests with `node --test src/finance/money.test.ts` on a Node.js release with built-in TypeScript stripping.
 
 Finance planning includes monthly or custom-cycle category budgets with threshold alerts, recurring paycheck and bill due reminders, and savings goals with manual or scheduled monthly contributions. Scheduled goal contributions are recorded in the goal tracker when the app is opened after their due date; they do not move funds between accounts.
+
+The debt planner compares avalanche, snowball, custom-order, and minimum-only payoff scenarios; it models APR and promotional expiration, minimums and rolled-over payments, card utilization, interest estimates, round-ups, and a one-off snowflake payment. Simulator settings do not change real account or transaction data.
 
 Task Web Push notifications are sent at a task's due time, including when Daymark is closed. To configure delivery:
 

@@ -27,6 +27,24 @@ export type BudgetTransaction = MoneyTransaction & {
 
 export type BudgetCycle = 'monthly' | 'custom'
 export type RecurrenceCadence = 'weekly' | 'biweekly' | 'monthly'
+export type DebtStrategy = 'avalanche' | 'snowball' | 'custom' | 'minimum'
+
+export type DebtAccount = {
+  id: string
+  balance_cents: number
+  interest_rate_bps: number
+  promotional_rate_bps: number | null
+  promo_expiry_date: string | null
+  minimum_payment_cents: number
+}
+
+export type DebtPayoffResult = {
+  months: number | null
+  debtFreeDate: string | null
+  totalInterestCents: number
+  insufficientMinimum: boolean
+  calculationLimitReached?: boolean
+}
 
 function addCents(left: number, right: number): number {
   const total = left + right
@@ -192,4 +210,229 @@ export function calculateSavingsGoalProgress(targetCents: number, contributionsC
     remainingCents: Math.max(0, targetCents - savedCents),
     percentage: Math.min(100, Math.round((savedCents / targetCents) * 1000) / 10),
   }
+}
+
+export function calculateInterestCents(balanceCents: number, annualRateBps: number, days: number): number {
+  if (!Number.isSafeInteger(balanceCents) || balanceCents < 0
+    || !Number.isInteger(annualRateBps) || annualRateBps < 0
+    || !Number.isInteger(days) || days < 0) {
+    throw new RangeError('Interest inputs must be non-negative integer cents, basis points, and days.')
+  }
+  const numerator = BigInt(balanceCents) * BigInt(annualRateBps) * BigInt(days)
+  const cents = Number((numerator + 1825000n) / 3650000n)
+  if (!Number.isSafeInteger(cents)) throw new RangeError('Interest exceeds the safe integer range.')
+  return cents
+}
+
+export function calculateMonthlyInterestCents(balanceCents: number, annualRateBps: number): number {
+  if (!Number.isSafeInteger(balanceCents) || balanceCents < 0
+    || !Number.isInteger(annualRateBps) || annualRateBps < 0) {
+    throw new RangeError('Interest inputs must be non-negative integer cents and basis points.')
+  }
+  const numerator = BigInt(balanceCents) * BigInt(annualRateBps)
+  const cents = Number((numerator + 60000n) / 120000n)
+  if (!Number.isSafeInteger(cents)) throw new RangeError('Interest exceeds the safe integer range.')
+  return cents
+}
+
+export function getEffectiveRateBps(debt: DebtAccount, date: string): number {
+  return debt.promo_expiry_date && debt.promotional_rate_bps !== null && date < debt.promo_expiry_date
+    ? debt.promotional_rate_bps
+    : debt.interest_rate_bps
+}
+
+export function calculateUtilization(balanceCents: number, limitCents: number): {
+  percentage: number
+  aboveThirtyPercent: boolean
+} | null {
+  if (!Number.isSafeInteger(balanceCents) || !Number.isSafeInteger(limitCents)
+    || balanceCents < 0 || limitCents <= 0) return null
+  const balance = BigInt(balanceCents)
+  const limit = BigInt(limitCents)
+  const percentageTenths = (balance * 1000n + limit / 2n) / limit
+  return {
+    percentage: Number(percentageTenths) / 10,
+    aboveThirtyPercent: balance * 100n > limit * 30n,
+  }
+}
+
+export function calculateRoundUpCents(transactions: BudgetTransaction[], sinceDate: string): number {
+  let total = 0
+  for (const transaction of transactions) {
+    if (transaction.kind !== 'expense' || transaction.transaction_date < sinceDate) continue
+    const remainder = transaction.amount_cents % 100
+    if (remainder) total = addCents(total, 100 - remainder)
+  }
+  return total
+}
+
+export function simulateDebtPayoff(
+  debts: DebtAccount[],
+  options: {
+    strategy: DebtStrategy
+    monthlyBudgetCents: number
+    customOrder?: string[]
+    monthlyRoundUpsCents?: number
+    roundUpTargetId?: string | null
+    snowflakeCents?: number
+    snowflakeTargetId?: string | null
+    startDate: string
+    maxMonths?: number
+  },
+): DebtPayoffResult {
+  if (debts.some((debt) =>
+    !Number.isSafeInteger(debt.balance_cents) || debt.balance_cents < 0
+    || !Number.isSafeInteger(debt.minimum_payment_cents) || debt.minimum_payment_cents < 0
+    || !Number.isInteger(debt.interest_rate_bps) || debt.interest_rate_bps < 0 || debt.interest_rate_bps > 100000
+    || (debt.promotional_rate_bps !== null
+      && (!Number.isInteger(debt.promotional_rate_bps)
+        || debt.promotional_rate_bps < 0
+        || debt.promotional_rate_bps > 100000)))) {
+    throw new RangeError('Debt balances, rates, and minimum payments must be valid integer values.')
+  }
+  if (!Number.isSafeInteger(options.monthlyBudgetCents) || options.monthlyBudgetCents < 0) {
+    throw new RangeError('Monthly debt payment budget must be non-negative integer cents.')
+  }
+  if ((options.monthlyRoundUpsCents !== undefined
+      && (!Number.isSafeInteger(options.monthlyRoundUpsCents) || options.monthlyRoundUpsCents < 0))
+    || (options.snowflakeCents !== undefined
+      && (!Number.isSafeInteger(options.snowflakeCents) || options.snowflakeCents < 0))
+    || !Number.isFinite(Date.parse(`${options.startDate}T00:00:00Z`))
+    || !Number.isInteger(options.maxMonths ?? 1200) || (options.maxMonths ?? 1200) < 1) {
+    throw new RangeError('Debt payoff dates and extra payments must be valid.')
+  }
+
+  const activeDebts = debts.filter((debt) => debt.balance_cents > 0)
+  if (!activeDebts.length) return { months: 0, debtFreeDate: options.startDate, totalInterestCents: 0, insufficientMinimum: false }
+  if (activeDebts.some((debt) => debt.minimum_payment_cents <= 0)) {
+    return { months: null, debtFreeDate: null, totalInterestCents: 0, insufficientMinimum: true }
+  }
+  const balances = new Map(activeDebts.map((debt) => [debt.id, debt.balance_cents]))
+  const snowflake = Math.max(0, options.snowflakeCents ?? 0)
+  const snowflakeTarget = options.snowflakeTargetId
+  if (snowflake && snowflakeTarget) {
+    const balance = balances.get(snowflakeTarget) ?? 0
+    balances.set(snowflakeTarget, Math.max(0, balance - Math.min(balance, snowflake)))
+  }
+  const maxMonths = options.maxMonths ?? 1200
+  let totalInterestCents = 0
+
+  try {
+    for (let month = 0; month < maxMonths; month += 1) {
+      const periodDate = addMonths(options.startDate, month)
+      if ([...balances.values()].every((balance) => balance <= 0)) {
+        return {
+          months: month,
+          debtFreeDate: addMonths(options.startDate, month),
+          totalInterestCents,
+          insufficientMinimum: false,
+        }
+      }
+
+      for (const debt of activeDebts) {
+        const balance = balances.get(debt.id) ?? 0
+        if (!balance) continue
+        const interest = calculateMonthlyInterestCents(balance, getEffectiveRateBps(debt, periodDate))
+        balances.set(debt.id, addCents(balance, interest))
+        totalInterestCents = addCents(totalInterestCents, interest)
+      }
+
+      const minimums = activeDebts.map((debt) => ({
+        debt,
+        payment: Math.min(balances.get(debt.id) ?? 0, debt.minimum_payment_cents),
+      }))
+      const minimumsTotal = minimums.reduce((total, item) => addCents(total, item.payment), 0)
+      if (options.strategy !== 'minimum' && minimumsTotal > options.monthlyBudgetCents) {
+        return { months: null, debtFreeDate: null, totalInterestCents, insufficientMinimum: true }
+      }
+      for (const { debt, payment } of minimums) {
+        balances.set(debt.id, (balances.get(debt.id) ?? 0) - payment)
+      }
+
+      if (options.strategy === 'minimum') {
+        if ([...balances.values()].every((balance) => balance <= 0)) {
+          const months = month + 1
+          return { months, debtFreeDate: addMonths(options.startDate, months), totalInterestCents, insufficientMinimum: false }
+        }
+        continue
+      }
+
+      let extra = addCents(options.monthlyBudgetCents - minimumsTotal, options.monthlyRoundUpsCents ?? 0)
+      const roundUpTarget = options.roundUpTargetId
+      if (roundUpTarget && extra > 0) {
+        const targetBalance = balances.get(roundUpTarget) ?? 0
+        const payment = Math.min(targetBalance, options.monthlyRoundUpsCents ?? 0, extra)
+        balances.set(roundUpTarget, targetBalance - payment)
+        extra -= payment
+      }
+
+      let priorityDebts = [...activeDebts]
+      if (options.strategy === 'avalanche') {
+        priorityDebts.sort((a, b) => {
+          const rateA = getEffectiveRateBps(a, periodDate)
+          const rateB = getEffectiveRateBps(b, periodDate)
+          const balanceA = balances.get(a.id) ?? 0
+          const balanceB = balances.get(b.id) ?? 0
+          return (rateA === rateB ? 0 : rateA > rateB ? -1 : 1)
+            || (balanceA === balanceB ? 0 : balanceA > balanceB ? -1 : 1)
+            || a.id.localeCompare(b.id)
+        })
+      } else if (options.strategy === 'snowball') {
+        priorityDebts.sort((a, b) => {
+          const balanceA = balances.get(a.id) ?? 0
+          const balanceB = balances.get(b.id) ?? 0
+          const rateA = getEffectiveRateBps(a, periodDate)
+          const rateB = getEffectiveRateBps(b, periodDate)
+          return (balanceA === balanceB ? 0 : balanceA < balanceB ? -1 : 1)
+            || (rateA === rateB ? 0 : rateA > rateB ? -1 : 1)
+            || a.id.localeCompare(b.id)
+        })
+      } else if (options.strategy === 'custom') {
+        const order = new Map((options.customOrder ?? []).map((id, index) => [id, index]))
+        priorityDebts.sort((a, b) => {
+          const orderA = order.get(a.id) ?? Number.MAX_SAFE_INTEGER
+          const orderB = order.get(b.id) ?? Number.MAX_SAFE_INTEGER
+          return (orderA === orderB ? 0 : orderA < orderB ? -1 : 1) || a.id.localeCompare(b.id)
+        })
+      }
+
+      for (const debt of priorityDebts) {
+        if (!extra) break
+        const balance = balances.get(debt.id) ?? 0
+        const payment = Math.min(balance, extra)
+        balances.set(debt.id, balance - payment)
+        extra -= payment
+      }
+      if ([...balances.values()].every((balance) => balance <= 0)) {
+        const months = month + 1
+        return { months, debtFreeDate: addMonths(options.startDate, months), totalInterestCents, insufficientMinimum: false }
+      }
+    }
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return {
+        months: null,
+        debtFreeDate: null,
+        totalInterestCents,
+        insufficientMinimum: false,
+        calculationLimitReached: true,
+      }
+    }
+    throw error
+  }
+  return {
+    months: null,
+    debtFreeDate: null,
+    totalInterestCents,
+    insufficientMinimum: false,
+    calculationLimitReached: true,
+  }
+}
+
+function addMonths(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  const targetMonth = new Date(Date.UTC(year, month - 1 + months, 1))
+  const lastDay = new Date(Date.UTC(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth() + 1, 0)).getUTCDate()
+  targetMonth.setUTCDate(Math.min(day, lastDay))
+  return targetMonth.toISOString().slice(0, 10)
 }

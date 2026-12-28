@@ -3,11 +3,17 @@ import { describe, it } from 'node:test'
 import {
   calculateAccountBalances,
   calculateBudgetSpent,
+  calculateInterestCents,
+  calculateMonthlyInterestCents,
+  calculateRoundUpCents,
   calculateSavingsGoalProgress,
   calculateMonthlyTotals,
   calculateNetWorth,
+  calculateUtilization,
   getBudgetCycle,
+  getEffectiveRateBps,
   advanceRecurringDate,
+  simulateDebtPayoff,
   openingBalanceCents,
   parseMoneyInput,
   validateSplits,
@@ -99,5 +105,80 @@ describe('finance money calculations', () => {
       percentage: 55,
     })
     assert.equal(calculateSavingsGoalProgress(10000, [12000]).percentage, 100)
+  })
+
+  it('calculates interest using integer cents and recognizes promotional expiry', () => {
+    assert.equal(calculateInterestCents(120000, 1200, 30), 1184)
+    assert.equal(calculateMonthlyInterestCents(120000, 1200), 1200)
+    const debt = { id: 'card', balance_cents: 100000, interest_rate_bps: 2400, promotional_rate_bps: 0, promo_expiry_date: '2026-07-01', minimum_payment_cents: 2000 }
+    assert.equal(getEffectiveRateBps(debt, '2026-06-30'), 0)
+    assert.equal(getEffectiveRateBps(debt, '2026-07-01'), 2400)
+  })
+
+  it('orders avalanche and snowball differently and rolls freed budget into the next debt', () => {
+    const debts = [
+      { id: 'large-low-rate', balance_cents: 10000, interest_rate_bps: 500, promotional_rate_bps: null, promo_expiry_date: null, minimum_payment_cents: 1000 },
+      { id: 'small-high-rate', balance_cents: 3000, interest_rate_bps: 2400, promotional_rate_bps: null, promo_expiry_date: null, minimum_payment_cents: 1000 },
+    ]
+    const options = { monthlyBudgetCents: 2500, startDate: '2026-01-31' }
+    const avalanche = simulateDebtPayoff(debts, { ...options, strategy: 'avalanche' })
+    const snowball = simulateDebtPayoff(debts, { ...options, strategy: 'snowball' })
+    const custom = simulateDebtPayoff(debts, {
+      ...options,
+      strategy: 'custom',
+      customOrder: ['large-low-rate', 'small-high-rate'],
+    })
+    const minimum = simulateDebtPayoff(debts, { ...options, strategy: 'minimum' })
+    assert.ok(avalanche.totalInterestCents < minimum.totalInterestCents)
+    assert.ok(snowball.totalInterestCents < minimum.totalInterestCents)
+    assert.ok(custom.totalInterestCents > avalanche.totalInterestCents)
+    assert.ok(avalanche.months !== null && avalanche.months > 0)
+    assert.ok(snowball.months !== null && snowball.months > 0)
+    assert.equal(minimum.debtFreeDate, '2026-12-31')
+  })
+
+  it('earmarks round-ups and a one-off snowflake payment to the selected debt', () => {
+    const debt = [{ id: 'card', balance_cents: 5000, interest_rate_bps: 0, promotional_rate_bps: null, promo_expiry_date: null, minimum_payment_cents: 1000 }]
+    const result = simulateDebtPayoff(debt, {
+      strategy: 'avalanche',
+      monthlyBudgetCents: 1000,
+      monthlyRoundUpsCents: 100,
+      roundUpTargetId: 'card',
+      snowflakeCents: 1500,
+      snowflakeTargetId: 'card',
+      startDate: '2026-01-01',
+    })
+    assert.equal(result.months, 4)
+    assert.equal(calculateRoundUpCents([
+      { kind: 'expense', amount_cents: 125, account_id: 'a', transfer_account_id: null, transaction_date: '2026-01-05', category_id: null, split_lines: [] },
+      { kind: 'expense', amount_cents: 300, account_id: 'a', transfer_account_id: null, transaction_date: '2026-01-06', category_id: null, split_lines: [] },
+      { kind: 'transfer', amount_cents: 450, account_id: 'a', transfer_account_id: 'b', transaction_date: '2026-01-07', category_id: null, split_lines: [] },
+    ], '2026-01-01'), 75)
+  })
+
+  it('flags credit utilization above 30 percent and requires minimum payments', () => {
+    assert.deepEqual(calculateUtilization(3100, 10000), { percentage: 31, aboveThirtyPercent: true })
+    assert.equal(calculateUtilization(3000, 10000)?.aboveThirtyPercent, false)
+    const noMinimum = simulateDebtPayoff([
+      { id: 'loan', balance_cents: 10000, interest_rate_bps: 1200, promotional_rate_bps: null, promo_expiry_date: null, minimum_payment_cents: 0 },
+    ], { strategy: 'avalanche', monthlyBudgetCents: 1000, startDate: '2026-01-01' })
+    assert.equal(noMinimum.insufficientMinimum, true)
+  })
+
+  it('switches from a promotional rate to the regular APR in the payoff forecast', () => {
+    const promo = {
+      id: 'card',
+      balance_cents: 10000,
+      interest_rate_bps: 2400,
+      promotional_rate_bps: 0,
+      promo_expiry_date: '2026-02-01',
+      minimum_payment_cents: 1000,
+    }
+    const regular = { ...promo, promotional_rate_bps: null, promo_expiry_date: null }
+    const options = { strategy: 'avalanche' as const, monthlyBudgetCents: 2000, startDate: '2026-01-01' }
+    const promoResult = simulateDebtPayoff([promo], options)
+    const regularResult = simulateDebtPayoff([regular], options)
+    assert.ok(promoResult.totalInterestCents > 0)
+    assert.ok(promoResult.totalInterestCents < regularResult.totalInterestCents)
   })
 })

@@ -15,8 +15,18 @@ import {
   type TransactionSplit,
 } from './money'
 import PlanningPanel from './PlanningPanel'
+import DebtPlanner from './DebtPlanner'
 
-type Account = MoneyAccount & { user_id: string; name: string; created_at: string }
+type Account = MoneyAccount & {
+  user_id: string
+  name: string
+  created_at: string
+  credit_limit_cents: number | null
+  interest_rate_bps: number
+  promotional_rate_bps: number | null
+  promo_expiry_date: string | null
+  minimum_payment_cents: number
+}
 type Category = { id: string; user_id: string; name: string; kind: 'income' | 'expense'; parent_id: string | null }
 type SplitDraft = { category_id: string; amount: string }
 type Transaction = MoneyTransaction & {
@@ -87,6 +97,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
   const [transactionDraft, setTransactionDraft] = useState<TransactionDraft | null>(null)
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
   const [accountDialogOpen, setAccountDialogOpen] = useState(false)
+  const [editingAccount, setEditingAccount] = useState<Account | null>(null)
   const [categoryDialogOpen, setCategoryDialogOpen] = useState(false)
   const [saving, setSaving] = useState(false)
 
@@ -129,6 +140,11 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
   function openNewTransaction() {
     setEditingTransaction(null)
     setTransactionDraft({ ...blankTransaction(), account_id: accounts[0]?.id ?? '' })
+  }
+
+  function openAccountDialog(account?: Account) {
+    setEditingAccount(account ?? null)
+    setAccountDialogOpen(true)
   }
 
   function openEditTransaction(transaction: Transaction) {
@@ -269,7 +285,7 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
       <div className="welcome-row">
         <div><span className="eyebrow"><Wallet size={14} /> YOUR MONEY, MORE CLEARLY</span><h1>Personal finances</h1><p>Keep an eye on what you have, what you spend, and what you owe.</p></div>
         <div className="finance-actions">
-          <button className="button button-secondary" onClick={() => setAccountDialogOpen(true)}><Plus size={16} /> Add account</button>
+          <button className="button button-secondary" onClick={() => openAccountDialog()}><Plus size={16} /> Add account</button>
           <button className="button button-secondary" onClick={() => setCategoryDialogOpen(true)}><Tags size={16} /> Categories</button>
           <button className="button button-primary" onClick={openNewTransaction} disabled={accounts.length === 0}><Plus size={17} /> Add transaction</button>
         </div>
@@ -312,11 +328,12 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
                 <div className="finance-account-icon">{isLiability ? <CreditCard size={18} /> : <Wallet size={18} />}</div>
                 <div className="finance-account-copy"><strong>{account.name}</strong><span>{accountKinds.find((kind) => kind.value === account.kind)?.label}</span></div>
                 <strong className="finance-account-balance">{formatMoney(isLiability ? Math.abs(balance) : balance)}{isLiability && <small>owed</small>}</strong>
+                <button className="icon-button finance-account-edit" aria-label={`Edit ${account.name}`} onClick={() => openAccountDialog(account)}><Pencil size={13} /></button>
               </article>
             })}
           </div>
         ) : (
-          <div className="finance-empty"><span className="finance-empty-icon"><Wallet size={20} /></span><strong>Add an account to begin</strong><p>Enter your current balance for checking, savings, cards, loans, cash, or investments.</p><button className="button button-primary" onClick={() => setAccountDialogOpen(true)}><Plus size={16} /> Add your first account</button></div>
+          <div className="finance-empty"><span className="finance-empty-icon"><Wallet size={20} /></span><strong>Add an account to begin</strong><p>Enter your current balance for checking, savings, cards, loans, cash, or investments.</p><button className="button button-primary" onClick={() => openAccountDialog()}><Plus size={16} /> Add your first account</button></div>
         )}
       </section>
 
@@ -349,12 +366,25 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
         )}
       </section>
 
+      <DebtPlanner
+        client={client}
+        userId={userId}
+        accounts={accounts}
+        balances={balances}
+        transactions={transactions}
+        onEditAccount={(id) => {
+          const account = accounts.find((entry) => entry.id === id)
+          if (account) openAccountDialog(account)
+        }}
+      />
+
       {accountDialogOpen && <AccountDialog
         client={client}
         userId={userId}
-        onClose={() => setAccountDialogOpen(false)}
+        account={editingAccount}
+        onClose={() => { setAccountDialogOpen(false); setEditingAccount(null) }}
         onError={setError}
-        onSaved={async () => { setAccountDialogOpen(false); await loadFinanceData() }}
+        onSaved={async () => { setAccountDialogOpen(false); setEditingAccount(null); await loadFinanceData() }}
       />}
       {categoryDialogOpen && <CategoryDialog
         client={client}
@@ -401,44 +431,83 @@ export default function FinanceDashboard({ client, userId }: { client: SupabaseC
   )
 }
 
-function AccountDialog({ client, userId, onClose, onError, onSaved }: {
+function AccountDialog({ client, userId, account, onClose, onError, onSaved }: {
   client: SupabaseClient
   userId: string
+  account: Account | null
   onClose: () => void
   onError: (message: string) => void
   onSaved: () => Promise<void>
 }) {
-  const [name, setName] = useState('')
-  const [kind, setKind] = useState<AccountKind>('checking')
+  const [name, setName] = useState(account?.name ?? '')
+  const [kind, setKind] = useState<AccountKind>(account?.kind ?? 'checking')
   const [balance, setBalance] = useState('')
+  const [apr, setApr] = useState(account ? (account.interest_rate_bps / 100).toFixed(2) : '0.00')
+  const [minimum, setMinimum] = useState(account?.minimum_payment_cents ? (account.minimum_payment_cents / 100).toFixed(2) : '')
+  const [creditLimit, setCreditLimit] = useState(account?.credit_limit_cents ? (account.credit_limit_cents / 100).toFixed(2) : '')
+  const [promotionalApr, setPromotionalApr] = useState(account?.promotional_rate_bps === null || account?.promotional_rate_bps === undefined ? '' : (account.promotional_rate_bps / 100).toFixed(2))
+  const [promoExpiryDate, setPromoExpiryDate] = useState(account?.promo_expiry_date ?? '')
   const [saving, setSaving] = useState(false)
 
   async function submit(event: FormEvent) {
     event.preventDefault()
-    const cents = parseMoneyInput(balance)
-    if (cents === null) {
+    const cents = account ? null : parseMoneyInput(balance)
+    if (!account && cents === null) {
       onError('Enter a current account balance with up to two decimal places.')
       return
     }
+    const rateBps = parseMoneyInput(apr)
+    const minimumCents = minimum.trim() ? parseMoneyInput(minimum) : 0
+    const limitCents = creditLimit.trim() ? parseMoneyInput(creditLimit) : null
+    const promoRateBps = promotionalApr.trim() ? parseMoneyInput(promotionalApr) : null
+    if (rateBps === null || rateBps > 100000 || minimumCents === null || minimumCents < 0
+      || (kind === 'credit_card' && creditLimit.trim() && (limitCents === null || limitCents < 0))) {
+      onError('Enter valid interest, minimum payment, and credit limit values.')
+      return
+    }
+    if (promotionalApr.trim() && (promoRateBps === null || promoRateBps < 0 || promoRateBps > 100000)) {
+      onError('Promotional APR must be between 0% and 1000%.')
+      return
+    }
+    if ((promoRateBps === null) !== !promoExpiryDate) {
+      onError('Enter both a promotional APR and its expiry date, or leave both blank.')
+      return
+    }
     setSaving(true)
-    const { error } = await client.from('finance_accounts').insert({
-      user_id: userId,
-      name: name.trim(),
-      kind,
-      opening_balance_cents: openingBalanceCents(kind, cents),
-    })
+    const liability = kind === 'credit_card' || kind === 'loan'
+    const debtTerms = {
+      interest_rate_bps: liability ? rateBps : 0,
+      minimum_payment_cents: liability ? minimumCents : 0,
+      credit_limit_cents: kind === 'credit_card' ? limitCents : null,
+      promotional_rate_bps: liability ? promoRateBps : null,
+      promo_expiry_date: liability && promoRateBps !== null ? promoExpiryDate : null,
+    }
+    const { error } = account
+      ? await client.from('finance_accounts').update({ name: name.trim(), ...debtTerms }).eq('id', account.id)
+      : await client.from('finance_accounts').insert({
+        user_id: userId,
+        name: name.trim(),
+        kind,
+        opening_balance_cents: openingBalanceCents(kind, cents ?? 0),
+        ...debtTerms,
+      })
     setSaving(false)
-    if (error) onError(`Could not create account: ${error.message}`)
+    if (error) onError(`Could not ${account ? 'update' : 'create'} account: ${error.message}`)
     else await onSaved()
   }
 
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}>
     <form className="task-modal finance-modal" onSubmit={(event) => void submit(event)}>
-      <div className="modal-heading"><div><span className="eyebrow">ACCOUNT</span><h2>Add an account</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={17} /></button></div>
+      <div className="modal-heading"><div><span className="eyebrow">ACCOUNT</span><h2>{account ? 'Edit account' : 'Add an account'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={17} /></button></div>
       <label>Account name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Everyday checking" maxLength={80} required /></label>
-      <label>Account type<select value={kind} onChange={(event) => setKind(event.target.value as AccountKind)}>{accountKinds.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label>
-      <label>{kind === 'loan' || kind === 'credit_card' ? 'Current balance owed' : 'Current balance'}<input inputMode="decimal" value={balance} onChange={(event) => setBalance(event.target.value)} placeholder="0.00" required /></label>
-      <p className="finance-help">Credit card and loan balances are subtracted from net worth automatically.</p>
+      <label>Account type<select value={kind} disabled={Boolean(account)} onChange={(event) => setKind(event.target.value as AccountKind)}>{accountKinds.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label>
+      {!account && <label>{kind === 'loan' || kind === 'credit_card' ? 'Current balance owed' : 'Current balance'}<input inputMode="decimal" value={balance} onChange={(event) => setBalance(event.target.value)} placeholder="0.00" required /></label>}
+      {(kind === 'loan' || kind === 'credit_card') && <>
+        <div className="form-row"><label>APR (%)<input inputMode="decimal" value={apr} onChange={(event) => setApr(event.target.value)} placeholder="0.00" required /></label><label>Minimum payment<input inputMode="decimal" value={minimum} onChange={(event) => setMinimum(event.target.value)} placeholder="0.00" required /></label></div>
+        {kind === 'credit_card' && <label>Credit limit <span className="optional-label">OPTIONAL</span><input inputMode="decimal" value={creditLimit} onChange={(event) => setCreditLimit(event.target.value)} placeholder="0.00" /></label>}
+        <div className="form-row"><label>Promotional APR (%) <span className="optional-label">OPTIONAL</span><input inputMode="decimal" value={promotionalApr} onChange={(event) => setPromotionalApr(event.target.value)} placeholder="0.00" /></label><label>Promo expires <span className="optional-label">OPTIONAL</span><input type="date" value={promoExpiryDate} onChange={(event) => setPromoExpiryDate(event.target.value)} /></label></div>
+      </>}
+      <p className="finance-help">{account ? 'Editing account terms does not change its recorded balance.' : 'Credit card and loan balances are subtracted from net worth automatically.'}</p>
       <div className="modal-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>Cancel</button><button className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save account'}</button></div>
     </form>
   </div>
