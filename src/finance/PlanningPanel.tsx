@@ -497,7 +497,7 @@ export default function PlanningPanel({ client, userId, accounts, categories, tr
       {recurringDialogOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setRecurringDialogOpen(false) }}>
         <form className="task-modal finance-modal" onSubmit={(event) => void saveRecurring(event)}>
           <div className="modal-heading"><div><span className="eyebrow">REPEATING ACTIVITY</span><h2>Add paycheck or bill</h2></div><button type="button" className="icon-button" onClick={() => setRecurringDialogOpen(false)} aria-label="Close"><X size={17} /></button></div>
-          <label>Name<input name="name" autoFocus maxLength={100} placeholder="Rent, paycheck…" required /></label>
+          <label>Name<input name="name" maxLength={100} placeholder="Rent, paycheck…" required /></label>
           <div className="form-row"><label>Type<select name="kind" value={recurringKind} onChange={(event) => setRecurringKind(event.target.value as 'income' | 'expense')}><option value="expense">Bill</option><option value="income">Paycheck</option></select></label><label>Amount<input name="amount" inputMode="decimal" placeholder="0.00" required /></label></div>
           <label>Frequency<select name="cadence"><option value="monthly">Monthly</option><option value="biweekly">Every two weeks</option><option value="weekly">Weekly</option></select></label>
           <div className="form-row"><label>Next due date<input name="next_due_date" type="date" defaultValue={currentDateKey()} required /></label><label>Account<select name="account_id" required><option value="">Choose account</option>{accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label></div>
@@ -509,7 +509,7 @@ export default function PlanningPanel({ client, userId, accounts, categories, tr
       {goalDialogOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setGoalDialogOpen(false) }}>
         <form className="task-modal finance-modal" onSubmit={(event) => void saveGoal(event)}>
           <div className="modal-heading"><div><span className="eyebrow">SAVINGS TARGET</span><h2>Create a goal</h2></div><button type="button" className="icon-button" onClick={() => setGoalDialogOpen(false)} aria-label="Close"><X size={17} /></button></div>
-          <label>Goal name<input name="name" autoFocus maxLength={100} placeholder="Emergency fund, vacation…" required /></label>
+          <label>Goal name<input name="name" maxLength={100} placeholder="Emergency fund, vacation…" required /></label>
           <div className="form-row"><label>Target amount<input name="target_cents" inputMode="decimal" placeholder="0.00" required /></label><label>Deadline <span className="optional-label">OPTIONAL</span><input name="deadline" type="date" /></label></div>
           <label>Monthly automatic contribution <span className="optional-label">OPTIONAL</span><input name="monthly_auto_cents" inputMode="decimal" placeholder="0.00" /></label>
           <label>First contribution date <span className="optional-label">REQUIRED FOR AUTOMATIC</span><input name="next_auto_date" type="date" defaultValue={currentDateKey()} /></label>

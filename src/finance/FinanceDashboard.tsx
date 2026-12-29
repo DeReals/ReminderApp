@@ -644,7 +644,7 @@ function AccountDialog({ client, userId, account, accounts, onClose, onError, on
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
     <form className="task-modal finance-modal" onSubmit={(event) => void submit(event)}>
       <div className="modal-heading"><div><span className="eyebrow">ACCOUNT</span><h2>{account ? 'Edit account' : 'Add an account'}</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog" disabled={busy}><X size={17} /></button></div>
-      <label>Account name<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Everyday checking" maxLength={80} required /></label>
+      <label>Account name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Everyday checking" maxLength={80} required /></label>
       <label>Account type<select value={kind} disabled={Boolean(account)} onChange={(event) => setKind(event.target.value as AccountKind)}>{accountKinds.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label>
       {!account && <label>{kind === 'loan' || kind === 'credit_card' ? 'Current balance owed' : 'Current balance'}<input inputMode="decimal" value={balance} onChange={(event) => setBalance(event.target.value)} placeholder="0.00" required /></label>}
       {(kind === 'loan' || kind === 'credit_card') && <>
@@ -709,7 +709,7 @@ function CategoryDialog({ client, userId, categories, onClose, onError, onCatego
     <form className="task-modal finance-modal" onSubmit={(event) => void submit(event)}>
       <div className="modal-heading"><div><span className="eyebrow">CUSTOMIZE</span><h2>Categories</h2></div><button type="button" className="icon-button" onClick={onClose} aria-label="Close dialog"><X size={17} /></button></div>
       <div className="finance-category-list">{categories.map((category) => <div key={category.id}><span>{category.parent_id ? '↳ ' : ''}{category.name}</span><small>{category.kind}{category.is_essential ? ' · essential' : ''}</small>{category.kind === 'expense' && <button type="button" className={`essential-category-toggle ${category.is_essential ? 'selected' : ''}`} onClick={() => void toggleEssential(category)} disabled={saving || Boolean(updatingCategoryId)}>{updatingCategoryId === category.id ? 'Saving…' : category.is_essential ? 'Essential' : 'Mark essential'}</button>}</div>)}</div>
-      <label>New category or subcategory<input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Pet care" maxLength={60} required /></label>
+      <label>New category or subcategory<input value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Pet care" maxLength={60} required /></label>
       <div className="form-row">
         <label>Type<select value={kind} onChange={(event) => { const nextKind = event.target.value as 'income' | 'expense'; setKind(nextKind); setParentId(''); if (nextKind === 'income') setIsEssential(false) }}><option value="expense">Expense</option><option value="income">Income</option></select></label>
         <label>Parent <span className="optional-label">OPTIONAL</span><select value={parentId} onChange={(event) => setParentId(event.target.value)}><option value="">No parent</option>{categories.filter((category) => category.kind === kind && !category.parent_id).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>

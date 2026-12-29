@@ -1564,6 +1564,12 @@ a { color: inherit; text-decoration: none; }
 .finance-kind-switch button.selected { background: #fff; color: #376d57; box-shadow: 0 1px 4px #25342b14; font-weight: 600; }
 .finance-modal { width: min(100%, 500px); }
 .finance-modal > label input[type="file"] { padding: 8px; font-size: 11px; }
+@media (max-width: 680px) {
+  .finance-modal { max-height: min(90dvh, calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)))); padding: 16px; }
+  .finance-modal .modal-heading { margin-bottom: 14px; }
+  .finance-modal label { margin-top: 11px; }
+  .finance-modal .modal-actions { margin-top: 16px; padding-top: 12px; }
+}
 .finance-split-editor { margin-top: 17px; }
 .finance-split-heading { display: flex; align-items: center; justify-content: space-between; color: #525a54; font-size: 11px; font-weight: 600; }
 .finance-split-heading small { color: #a4aaa5; font-size: 9px; font-weight: 400; }
